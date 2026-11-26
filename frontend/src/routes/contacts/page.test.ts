@@ -209,6 +209,40 @@ it('edits a contact and swaps the updated row into the list', async () => {
 	);
 });
 
+it('preserves the existing primary email and saves a newly chosen primary phone', async () => {
+	const original = contact({
+		email: [
+			{ email: 'first@example.com', type: 'work', is_primary: false },
+			{ email: 'preferred@example.com', type: 'home', is_primary: true }
+		],
+		phone: [
+			{ number: '+15550101', type: 'work', is_primary: true },
+			{ number: '+15550102', type: 'mobile', is_primary: false }
+		]
+	});
+	m(listContacts).mockResolvedValue([original]);
+	m(updateContact).mockResolvedValue(original);
+	render(ContactsPage);
+
+	// Saving an unrelated edit used to silently change the primary method back to row one.
+	const email = (await screen.findByRole('radio', { name: 'Primary email 2' })) as HTMLInputElement;
+	expect(email.checked).toBe(true);
+	await fireEvent.click(screen.getByRole('radio', { name: 'Primary phone 2' }));
+	await fireEvent.submit(screen.getByTestId('contacts-form'));
+
+	expect(updateContact).toHaveBeenCalledWith(
+		book.id,
+		original.id,
+		expect.objectContaining({
+			email: original.email,
+			phone: [
+				{ ...original.phone[0], is_primary: false },
+				{ ...original.phone[1], is_primary: true }
+			]
+		})
+	);
+});
+
 it('opens the form for a contact as soon as its row is clicked', async () => {
 	m(listContacts).mockResolvedValue([
 		contact(),

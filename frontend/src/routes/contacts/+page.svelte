@@ -26,10 +26,12 @@
 	interface FormEmail {
 		email: string;
 		type: string;
+		is_primary: boolean;
 	}
 	interface FormPhone {
 		number: string;
 		type: string;
+		is_primary: boolean;
 	}
 	interface FormAddress {
 		street: string;
@@ -243,8 +245,8 @@
 			organization: '',
 			title: '',
 			notes: '',
-			email: [{ email: '', type: 'work' }],
-			phone: [{ number: '', type: 'mobile' }],
+			email: [{ email: '', type: 'work', is_primary: true }],
+			phone: [{ number: '', type: 'mobile', is_primary: true }],
 			address: [{ street: '', city: '', state: '', postal_code: '', country: '', type: 'home' }]
 		};
 	}
@@ -259,10 +261,10 @@
 		f.title = contact.title ?? '';
 		f.notes = contact.notes ?? '';
 		if (contact.email.length) {
-			f.email = contact.email.map((e) => ({ email: e.email, type: e.type }));
+			f.email = withPrimary(contact.email);
 		}
 		if (contact.phone.length) {
-			f.phone = contact.phone.map((p) => ({ number: p.number, type: p.type }));
+			f.phone = withPrimary(contact.phone);
 		}
 		if (contact.address.length) {
 			f.address = contact.address.map((a) => ({
@@ -344,15 +346,34 @@
 		}
 	}
 
+	function withPrimary<T extends { is_primary: boolean }>(rows: T[]): T[] {
+		const primary = Math.max(
+			0,
+			rows.findIndex((row) => row.is_primary)
+		);
+		return rows.map((row, index) => ({ ...row, is_primary: index === primary }));
+	}
+
+	function selectPrimary(rows: { is_primary: boolean }[], index: number) {
+		rows.forEach((row, i) => (row.is_primary = i === index));
+	}
+
+	function removeMethod(rows: { is_primary: boolean }[], index: number) {
+		const [removed] = rows.splice(index, 1);
+		if (removed?.is_primary) selectPrimary(rows, 0);
+	}
+
 	function buildUpdate(f: ContactForm): ContactUpdate {
-		const emails: EmailDto[] = f.email
-			.map((e) => ({ email: e.email.trim(), type: e.type.trim() || 'work' }))
-			.filter((e) => e.email.length > 0)
-			.map((e, i) => ({ ...e, is_primary: i === 0 }));
-		const phones: PhoneDto[] = f.phone
-			.map((p) => ({ number: p.number.trim(), type: p.type.trim() || 'mobile' }))
-			.filter((p) => p.number.length > 0)
-			.map((p, i) => ({ ...p, is_primary: i === 0 }));
+		const emails: EmailDto[] = withPrimary(
+			f.email
+				.map((e) => ({ ...e, email: e.email.trim(), type: e.type.trim() || 'work' }))
+				.filter((e) => e.email.length > 0)
+		);
+		const phones: PhoneDto[] = withPrimary(
+			f.phone
+				.map((p) => ({ ...p, number: p.number.trim(), type: p.type.trim() || 'mobile' }))
+				.filter((p) => p.number.length > 0)
+		);
 		const addresses: AddressDto[] = f.address
 			.map((a) => ({
 				street: a.street.trim() || null,
@@ -775,10 +796,24 @@
 										aria-label={t('contacts.type', 'Type')}
 										data-testid={`contacts-email-type-${i}`}
 									/>
+									<label class="contact-form__primary">
+										<input
+											type="radio"
+											name="primary-email"
+											checked={row.is_primary}
+											onchange={() => form && selectPrimary(form.email, i)}
+											aria-label={t(
+												'contacts.primary_email',
+												{ row: i + 1 },
+												'Primary email {{row}}'
+											)}
+										/>
+										<span>{t('contacts.primary', 'Primary')}</span>
+									</label>
 									<button
 										type="button"
 										class="link-btn link-btn--danger"
-										onclick={() => form?.email.splice(i, 1)}
+										onclick={() => form && removeMethod(form.email, i)}
 										aria-label={t('common.remove', 'Remove')}
 									>
 										<Icon name="trash" />
@@ -788,7 +823,8 @@
 							<button
 								type="button"
 								class="link-btn"
-								onclick={() => form?.email.push({ email: '', type: 'work' })}
+								onclick={() =>
+									form?.email.push({ email: '', type: 'work', is_primary: !form.email.length })}
 							>
 								+ {t('contacts.add_email', 'Add e-mail')}
 							</button>
@@ -811,10 +847,24 @@
 										aria-label={t('contacts.type', 'Type')}
 										data-testid={`contacts-phone-type-${i}`}
 									/>
+									<label class="contact-form__primary">
+										<input
+											type="radio"
+											name="primary-phone"
+											checked={row.is_primary}
+											onchange={() => form && selectPrimary(form.phone, i)}
+											aria-label={t(
+												'contacts.primary_phone',
+												{ row: i + 1 },
+												'Primary phone {{row}}'
+											)}
+										/>
+										<span>{t('contacts.primary', 'Primary')}</span>
+									</label>
 									<button
 										type="button"
 										class="link-btn link-btn--danger"
-										onclick={() => form?.phone.splice(i, 1)}
+										onclick={() => form && removeMethod(form.phone, i)}
 										aria-label={t('common.remove', 'Remove')}
 									>
 										<Icon name="trash" />
@@ -824,7 +874,8 @@
 							<button
 								type="button"
 								class="link-btn"
-								onclick={() => form?.phone.push({ number: '', type: 'mobile' })}
+								onclick={() =>
+									form?.phone.push({ number: '', type: 'mobile', is_primary: !form.phone.length })}
 							>
 								+ {t('contacts.add_phone', 'Add phone')}
 							</button>
@@ -982,6 +1033,9 @@
 										<li>
 											<a href={`mailto:${email.email}`}>{email.email}</a>
 											<span class="muted">{email.type}</span>
+											{#if email.is_primary && selected.email.length > 1}
+												<span class="badge">{t('contacts.primary', 'Primary')}</span>
+											{/if}
 										</li>
 									{/each}
 								</ul>
@@ -996,6 +1050,9 @@
 										<li>
 											<a href={`tel:${phone.number}`}>{phone.number}</a>
 											<span class="muted">{phone.type}</span>
+											{#if phone.is_primary && selected.phone.length > 1}
+												<span class="badge">{t('contacts.primary', 'Primary')}</span>
+											{/if}
 										</li>
 									{/each}
 								</ul>
@@ -1483,9 +1540,18 @@
 
 	.contact-form__row {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(5rem, 9rem) auto;
+		grid-template-columns: minmax(0, 1fr) minmax(5rem, 9rem) auto auto;
 		gap: var(--space-2);
 		align-items: center;
+	}
+
+	.contact-form .contact-form__primary {
+		align-items: center;
+		flex-direction: row;
+	}
+
+	.contact-form__primary input {
+		width: auto;
 	}
 
 	.contact-form__address {
@@ -1616,7 +1682,7 @@
 		}
 
 		.contact-form__row {
-			grid-template-columns: 3fr 1fr auto;
+			grid-template-columns: minmax(0, 3fr) minmax(0, 1fr) auto auto;
 		}
 
 		.contact-detail__head {
