@@ -2,19 +2,26 @@ import { it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 
 vi.mock('$lib/api/endpoints/contacts', () => ({
+	createAddressBook: vi.fn(),
 	createContact: vi.fn(),
 	deleteContact: vi.fn(),
 	getContact: vi.fn(),
 	listAddressBooks: vi.fn(),
 	listContacts: vi.fn(),
+	updateAddressBook: vi.fn(),
 	updateContact: vi.fn()
+}));
+vi.mock('$lib/stores/session.svelte', () => ({
+	session: { user: { id: 'me' }, isExternalUser: false }
 }));
 
 import {
+	createAddressBook,
 	createContact,
 	deleteContact,
 	listAddressBooks,
 	listContacts,
+	updateAddressBook,
 	updateContact,
 	type AddressBook,
 	type Contact
@@ -73,6 +80,49 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	m(listAddressBooks).mockResolvedValue([book]);
 	m(listContacts).mockResolvedValue([contact()]);
+});
+
+it('creates the first address book in the browser and selects it', async () => {
+	m(listAddressBooks).mockResolvedValue([]);
+	m(listContacts).mockResolvedValue([]);
+	m(createAddressBook).mockResolvedValue(book);
+	render(ContactsPage);
+
+	// An empty library used to require a separate CardDAV client to create a book.
+	await fireEvent.click(await screen.findByRole('button', { name: 'New address book' }));
+	const dialog = within(screen.getByRole('dialog'));
+	await fireEvent.input(dialog.getByLabelText('Name'), { target: { value: ' Personal ' } });
+	await fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+
+	await waitFor(() => expect(createAddressBook).toHaveBeenCalledWith({ name: 'Personal' }));
+	await waitFor(() => expect(m(listContacts).mock.calls[0]?.[0]).toBe(book.id));
+	expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('edits an owned book and retains the draft on save failure', async () => {
+	m(updateAddressBook)
+		.mockRejectedValueOnce(new Error('Could not save address book'))
+		.mockResolvedValueOnce({ ...book, name: 'Friends', color: '#442288' });
+	render(ContactsPage);
+
+	await fireEvent.click(await screen.findByRole('button', { name: 'Edit address book' }));
+	const dialog = within(screen.getByRole('dialog'));
+	const name = dialog.getByLabelText('Name') as HTMLInputElement;
+	await fireEvent.input(name, { target: { value: 'Friends' } });
+	await fireEvent.input(dialog.getByLabelText('Color'), { target: { value: '#442288' } });
+	await fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+
+	expect(await dialog.findByRole('alert')).toBeTruthy();
+	expect(name.value).toBe('Friends');
+	await fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+	await waitFor(() =>
+		expect(updateAddressBook).toHaveBeenLastCalledWith(book.id, {
+			name: 'Friends',
+			color: '#442288'
+		})
+	);
+	await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	expect(screen.getAllByText('Friends').length).toBeGreaterThan(0);
 });
 
 it('loads the first address book and opens its first contact for editing', async () => {

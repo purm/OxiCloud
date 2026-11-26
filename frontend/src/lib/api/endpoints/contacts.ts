@@ -4,7 +4,9 @@ import { getCsrfHeaders } from '$lib/api/csrf';
 import type {
 	AddressBookResponse,
 	ContactDto,
+	CreateAddressBookRequest,
 	CreateContactRequest,
+	UpdateAddressBookRequest,
 	UpdateContactRequest
 } from '$lib/api/generated/openapi/types.gen';
 
@@ -33,6 +35,27 @@ function contactsUrl(bookId: string): string {
 /** Address books the caller can read, plus the virtual read-only system book. */
 export function listAddressBooks(signal?: AbortSignal): Promise<AddressBook[]> {
 	return apiJson<AddressBook[]>('/api/address-books', { credentials: 'same-origin', signal });
+}
+
+export function createAddressBook(book: CreateAddressBookRequest): Promise<AddressBook> {
+	return apiJson<AddressBook>('/api/address-books', {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { ...JSON_HEADERS, ...getCsrfHeaders() },
+		body: JSON.stringify(book)
+	});
+}
+
+export function updateAddressBook(
+	id: string,
+	book: UpdateAddressBookRequest
+): Promise<AddressBook> {
+	return apiJson<AddressBook>(`/api/address-books/${enc(id)}`, {
+		method: 'PUT',
+		credentials: 'same-origin',
+		headers: { ...JSON_HEADERS, ...getCsrfHeaders() },
+		body: JSON.stringify(book)
+	});
 }
 
 /**

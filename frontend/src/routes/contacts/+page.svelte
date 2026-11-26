@@ -2,16 +2,21 @@
 	import { onDestroy, onMount } from 'svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
+	import Modal from '$lib/components/Modal.svelte';
+	import { useAsyncAction } from '$lib/composables/useAsyncAction.svelte';
+	import { session } from '$lib/stores/session.svelte';
 	import Icon from '$lib/icons/Icon.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/index.svelte';
 	import { formatDate } from '$lib/utils/display';
 	import { COUNTRIES } from '$lib/utils/countries';
 	import {
+		createAddressBook,
 		createContact,
 		deleteContact,
 		listAddressBooks,
 		listContacts,
+		updateAddressBook,
 		updateContact,
 		type AddressBook,
 		type Contact,
@@ -22,6 +27,7 @@
 
 	const PAGE_SIZE = 200;
 	const SEARCH_DEBOUNCE_MS = 250;
+	const DEFAULT_BOOK_COLOR = '#3b82f6';
 
 	interface FormEmail {
 		email: string;
@@ -76,10 +82,15 @@
 	let countryDropUp = $state(false);
 	let booksOpen = $state(false);
 	let mobileDetail = $state(false);
+	let bookDraft = $state<{ id: string | null; name: string; color: string | null } | null>(null);
+	const bookAction = useAsyncAction();
 
 	const realBooks = $derived(books.filter((b) => !b.is_system));
 	const directoryBook = $derived(books.find((b) => b.is_system) ?? null);
 	const selectedBook = $derived(books.find((b) => b.id === bookId) ?? null);
+	const canManageBook = $derived(
+		!!selectedBook && !selectedBook.is_system && selectedBook.owner_id === session.user?.id
+	);
 	const selected = $derived(contacts.find((c) => c.id === selectedId) ?? null);
 	const canEdit = $derived(
 		mode === 'contacts' && !!selectedBook && !selectedBook.is_readonly && !selectedBook.is_system
@@ -210,6 +221,39 @@
 		selectedId = null;
 		cancelForm();
 		void loadContacts(true);
+	}
+
+	function displayBookColor(color: string | null | undefined): string | null {
+		return color && /^#[0-9a-f]{6}$/i.test(color) ? color : null;
+	}
+
+	function openBookEditor(book: AddressBook | null) {
+		if (bookAction.busy) return;
+		bookAction.clearError();
+		bookDraft = {
+			id: book?.id ?? null,
+			name: book?.name ?? '',
+			color: displayBookColor(book?.color)
+		};
+	}
+
+	async function saveBook(event: SubmitEvent) {
+		event.preventDefault();
+		const draft = bookDraft;
+		const name = draft?.name.trim();
+		if (!draft || !name || bookAction.busy) return;
+		const payload = { name, color: draft.color ?? undefined };
+		const ok = await bookAction.run(async () => {
+			if (draft.id) {
+				const updated = await updateAddressBook(draft.id, payload);
+				books = books.map((book) => (book.id === updated.id ? updated : book));
+			} else {
+				const created = await createAddressBook(payload);
+				books = [...books, created];
+				pickBook(created.id);
+			}
+		});
+		if (ok) bookDraft = null;
 	}
 
 	function onSearchInput() {
@@ -465,7 +509,12 @@
 			<div>
 				<h1 class="page-title">{t('nav.contacts', 'Contacts')}</h1>
 				{#if selectedBook}
+					{@const color = displayBookColor(selectedBook.color)}
 					<p class="contacts__subtitle">
+						{#if color}
+							<span class="contacts__book-swatch" style:--book-color={color} aria-hidden="true"
+							></span>
+						{/if}
 						{selectedBook.name}
 						{#if selectedBook.is_system}
 							<span class="badge">{t('contacts.system_badge', 'System')}</span>
@@ -576,6 +625,23 @@
 			</div>
 		{/if}
 
+		{#if !loadingBooks && !session.isExternalUser}
+			<div class="contacts__book-actions">
+				<button type="button" class="btn btn-secondary" onclick={() => openBookEditor(null)}>
+					{t('contacts.new_address_book', 'New address book')}
+				</button>
+				{#if canManageBook && selectedBook}
+					<button
+						type="button"
+						class="btn btn-secondary"
+						onclick={() => openBookEditor(selectedBook)}
+					>
+						{t('contacts.edit_address_book', 'Edit address book')}
+					</button>
+				{/if}
+			</div>
+		{/if}
+
 		<label class="contacts__search">
 			<span class="sr-only">{t('common.search', 'Search')}</span>
 			<Icon name="search" />
@@ -598,10 +664,9 @@
 		<EmptyState
 			icon="id-card"
 			title={t('contacts.empty_state', 'No address books yet')}
-			hint={t(
-				'contacts.empty_hint',
-				'Create an address book in your CardDAV client to get started.'
-			)}
+			hint={session.isExternalUser
+				? t('contacts.no_shared_books', 'Address books shared with you appear here.')
+				: t('contacts.empty_create_hint', 'Create an address book to get started.')}
 		/>
 	{:else}
 		<div class="contacts__panes">
@@ -1070,6 +1135,65 @@
 	{/if}
 </div>
 
+<Modal
+	open={bookDraft !== null}
+	title={bookDraft?.id
+		? t('contacts.edit_address_book', 'Edit address book')
+		: t('contacts.new_address_book', 'New address book')}
+	onclose={() => (bookDraft = null)}
+>
+	{#if bookDraft}
+		<form id="contacts-book-form" class="book-form" onsubmit={saveBook}>
+			<label>
+				<span>{t('common.name', 'Name')}</span>
+				<input
+					class="form-input"
+					class:form-input--invalid={bookAction.error}
+					bind:value={bookDraft.name}
+					disabled={bookAction.busy}
+					oninput={bookAction.clearError}
+					aria-invalid={bookAction.error ? 'true' : undefined}
+					aria-describedby={bookAction.error ? 'contacts-book-error' : undefined}
+					required
+				/>
+			</label>
+			<label>
+				<span>{t('contacts.book_color', 'Color')}</span>
+				<input
+					type="color"
+					value={bookDraft.color ?? DEFAULT_BOOK_COLOR}
+					disabled={bookAction.busy}
+					oninput={(event) => {
+						if (bookDraft) bookDraft.color = event.currentTarget.value;
+						bookAction.clearError();
+					}}
+				/>
+			</label>
+			{#if bookAction.error}
+				<p class="form-error" role="alert" id="contacts-book-error">{bookAction.error}</p>
+			{/if}
+		</form>
+	{/if}
+	{#snippet footer()}
+		<button
+			type="button"
+			class="btn btn-secondary"
+			onclick={() => (bookDraft = null)}
+			disabled={bookAction.busy}
+		>
+			{t('common.cancel', 'Cancel')}
+		</button>
+		<button
+			type="submit"
+			form="contacts-book-form"
+			class="btn btn-primary"
+			disabled={bookAction.busy || !bookDraft?.name.trim()}
+		>
+			{bookAction.busy ? t('common.saving', 'Saving…') : t('common.save', 'Save')}
+		</button>
+	{/snippet}
+</Modal>
+
 <style>
 	.contacts {
 		display: flex;
@@ -1097,6 +1221,13 @@
 		gap: var(--space-2);
 		color: var(--color-text-muted);
 		font-size: var(--text-sm);
+	}
+
+	.contacts__book-swatch {
+		width: 0.75rem;
+		height: 0.75rem;
+		border-radius: var(--radius-full);
+		background: var(--book-color);
 	}
 
 	.contacts__tabs {
@@ -1142,6 +1273,26 @@
 		gap: var(--space-1);
 		font-size: var(--text-sm);
 		color: var(--color-text-secondary);
+	}
+
+	.contacts__book-actions,
+	.book-form {
+		display: flex;
+		gap: var(--space-2);
+	}
+
+	.contacts__book-actions {
+		flex-wrap: wrap;
+	}
+
+	.book-form,
+	.book-form label {
+		flex-direction: column;
+	}
+
+	.book-form label {
+		display: flex;
+		gap: var(--space-1);
 	}
 
 	.contacts__book-picker {
