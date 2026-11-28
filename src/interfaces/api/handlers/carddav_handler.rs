@@ -32,7 +32,7 @@ use crate::application::adapters::carddav_adapter::{
 use crate::application::adapters::uid_from_multiget_href;
 use crate::application::adapters::webdav_adapter::{PropFindRequest, PropFindType};
 use crate::application::dtos::address_book_dto::{CreateAddressBookDto, UpdateAddressBookDto};
-use crate::application::dtos::contact_dto::{ContactDto, CreateContactVCardDto};
+use crate::application::dtos::contact_dto::ContactDto;
 use crate::application::ports::carddav_ports::{AddressBookUseCase, ContactUseCase};
 use crate::application::services::contact_service::ContactService;
 use crate::common::di::AppState;
@@ -718,87 +718,43 @@ async fn handle_put(
     }
 
     let address_book_id = parts[0];
-
-    let body_bytes = body::to_bytes(req.into_body(), MAX_CARDDAV_BODY)
+    let uri_uid = parts[1].trim_end_matches(".vcf");
+    let (request, body) = req.into_parts();
+    let if_match = request
+        .headers
+        .get(header::IF_MATCH)
+        .and_then(|v| v.to_str().ok());
+    let if_none_match = request
+        .headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok());
+    let body_bytes = body::to_bytes(body, MAX_CARDDAV_BODY)
         .await
         .map_err(|e| AppError::bad_request(format!("Failed to read request body: {}", e)))?;
 
     let vcard_data = String::from_utf8(body_bytes.to_vec())
         .map_err(|e| AppError::bad_request(format!("Invalid UTF-8 in vCard data: {}", e)))?;
 
-    // Extract UID from vCard
-    let vcard_uid = extract_uid_from_vcard(&vcard_data);
-
-    // Check if contact already exists — indexed single-row lookup
-    // (listing the whole address book made imports O(N²)).
-    let existing = if let Some(ref uid) = vcard_uid {
-        contact_svc
-            .get_contact_by_uid(address_book_id, uid, user.id)
-            .await
-            .unwrap_or_default()
-    } else {
-        None
-    };
-
-    if let Some(existing_contact) = existing {
-        // Update: delete + recreate from vCard. `AppError::from` maps
-        // the domain-error ErrorKind onto the right status code:
-        // NotFound → 404 (contact/address-book gone), AccessDenied →
-        // 403, InvalidInput → 400 (malformed vCard PUT from the
-        // client). Naive `internal_error(...)` wrapping used to hide
-        // all client-input bugs as 500 — same class of bug as the
-        // CalDAV `create_event_from_ical` path (see #545).
-        contact_svc
-            .delete_contact(&existing_contact.id, user.id)
-            .await
-            .map_err(AppError::from)?;
-
-        let create_dto = CreateContactVCardDto {
-            address_book_id: address_book_id.to_string(),
-            vcard: vcard_data,
-            user_id: user.id.to_string(),
-        };
-        let contact = contact_svc
-            .create_contact_from_vcard(create_dto)
-            .await
-            .map_err(AppError::from)?;
-
-        Ok(Response::builder()
-            .status(StatusCode::NO_CONTENT)
-            .header(header::ETAG, format!("\"{}\"", contact.etag))
-            .body(Body::empty())
-            .unwrap())
-    } else {
-        let create_dto = CreateContactVCardDto {
-            address_book_id: address_book_id.to_string(),
-            vcard: vcard_data,
-            user_id: user.id.to_string(),
-        };
-
-        // See the comment above the update branch — same rationale for
-        // preferring `AppError::from` over blanket 500.
-        let contact = contact_svc
-            .create_contact_from_vcard(create_dto)
-            .await
-            .map_err(AppError::from)?;
-
-        Ok(Response::builder()
-            .status(StatusCode::CREATED)
-            .header(header::ETAG, format!("\"{}\"", contact.etag))
-            .body(Body::empty())
-            .unwrap())
-    }
-}
-
-/// Extract UID from vCard data
-fn extract_uid_from_vcard(vcard_data: &str) -> Option<String> {
-    for line in vcard_data.lines() {
-        let trimmed = line.trim();
-        if let Some(stripped) = trimmed.strip_prefix("UID:") {
-            return Some(stripped.trim().to_string());
-        }
-    }
-    None
+    let (contact, created) = contact_svc
+        .put_contact_vcard_with_perms(
+            address_book_id,
+            uri_uid,
+            &vcard_data,
+            user.id,
+            if_match,
+            if_none_match,
+        )
+        .await
+        .map_err(AppError::from)?;
+    Ok(Response::builder()
+        .status(if created {
+            StatusCode::CREATED
+        } else {
+            StatusCode::NO_CONTENT
+        })
+        .header(header::ETAG, format!("\"{}\"", contact.etag))
+        .body(Body::empty())
+        .unwrap())
 }
 
 // ─── GET (.vcf) ──────────────────────────────────────────────────────

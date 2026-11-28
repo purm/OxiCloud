@@ -1078,5 +1078,9 @@ pub fn contact_to_vcard(contact: &ContactDto) -> String {
     }
     vcard.push_str("END:VCARD\r\n");
 
-    vcard
+    if contact.vcard.is_empty() {
+        vcard
+    } else {
+        super::vcard_fields::with_custom_properties(&vcard, &contact.vcard)
+    }
 }

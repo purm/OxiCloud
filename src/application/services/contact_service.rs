@@ -3,12 +3,13 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::application::adapters::param_encoding::render_param_value;
+use crate::application::adapters::vcard_fields::overlay_typed_edits;
 use crate::application::dtos::address_book_dto::{
     AddressBookDto, CreateAddressBookDto, UpdateAddressBookDto,
 };
 use crate::application::dtos::contact_dto::{
-    ContactDto, ContactGroupDto, CreateContactDto, CreateContactGroupDto, CreateContactVCardDto,
-    GroupMembershipDto, UpdateContactDto, UpdateContactGroupDto,
+    ContactDto, ContactGroupDto, CreateContactDto, CreateContactGroupDto, GroupMembershipDto,
+    UpdateContactDto, UpdateContactGroupDto,
 };
 use crate::application::ports::authorization_ports::AuthorizationEngine;
 use crate::application::ports::carddav_ports::{
@@ -613,62 +614,88 @@ impl ContactUseCase for ContactService {
         Ok(ContactDto::from(created_contact))
     }
 
-    async fn create_contact_from_vcard(
+    async fn put_contact_vcard_with_perms(
         &self,
-        dto: CreateContactVCardDto,
-    ) -> Result<ContactDto, DomainError> {
-        let address_book_id = Uuid::parse_str(&dto.address_book_id)
+        address_book_id: &str,
+        uri_uid: &str,
+        vcard: &str,
+        caller_id: Uuid,
+        if_match: Option<&str>,
+        if_none_match: Option<&str>,
+    ) -> Result<(ContactDto, bool), DomainError> {
+        let address_book_id = Uuid::parse_str(address_book_id)
             .map_err(|_| DomainError::validation_error("Invalid address book ID format"))?;
-
-        // AuthZ audit #19 — see the sibling `create_contact` above.
-        // This is the CardDAV `PUT contact.vcf` entry point; the fix
-        // unblocks Contributor grantees creating contacts through the
-        // CardDAV protocol as well as the REST surface.
-        let caller_id = Uuid::parse_str(&dto.user_id)
-            .map_err(|_| DomainError::validation_error("Invalid user ID format"))?;
-        self.require_address_book_perm(&address_book_id, &caller_id, Permission::Create)
+        self.require_address_book_read(&address_book_id, &caller_id)
             .await?;
 
-        // Parse vCard data
-        let mut contact = Self::parse_vcard(&dto.vcard)?;
-
-        // Set address book ID
+        let uid = single_vcard_uid(vcard)?.unwrap_or_else(|| uri_uid.to_owned());
+        if uid.is_empty() || uid.chars().count() > 255 {
+            return Err(DomainError::validation_error("Invalid vCard UID"));
+        }
+        let mut contact = Self::parse_vcard(vcard)?;
+        contact.set_uid(uid);
         contact.set_address_book_id(address_book_id);
+        contact.set_updated_at(Utc::now());
 
-        // The contact was created with Contact::default() which generates a new ID
-        // Set creation and update timestamps
-        let now = Utc::now();
-        contact.set_updated_at(now);
-
-        // Create the contact
-        let created_contact = self.contact_storage.create_contact(contact).await?;
-        Ok(ContactDto::from(created_contact))
+        // Never interpret a storage error as a missing contact. On a replace
+        // the row must keep its ID (group memberships FK to it) and only
+        // the revision we read can be replaced.
+        if let Some(existing) = self
+            .contact_storage
+            .get_contact_by_uid(&address_book_id, contact.uid())
+            .await?
+        {
+            self.require_address_book_perm(&address_book_id, &caller_id, Permission::Update)
+                .await?;
+            require_contact_revision(if_match, existing.etag())?;
+            if if_none_match.is_some_and(|tag| etag_list_matches(tag, existing.etag(), true)) {
+                return Err(DomainError::precondition_failed(
+                    "Contact",
+                    "Contact already exists",
+                ));
+            }
+            contact.retain_identity_of(&existing);
+            let updated = self
+                .contact_storage
+                .update_contact(contact, existing.etag())
+                .await?;
+            Ok((ContactDto::from(updated), false))
+        } else {
+            self.require_address_book_perm(&address_book_id, &caller_id, Permission::Create)
+                .await?;
+            if if_match.is_some() {
+                return Err(DomainError::precondition_failed(
+                    "Contact",
+                    "Contact does not exist",
+                ));
+            }
+            let created = self.contact_storage.create_contact(contact).await?;
+            Ok((ContactDto::from(created), true))
+        }
     }
 
-    async fn update_contact(
+    async fn update_contact_with_perms(
         &self,
+        address_book_id: &str,
         contact_id: &str,
+        caller_id: Uuid,
         update: UpdateContactDto,
+        if_match: Option<&str>,
     ) -> Result<ContactDto, DomainError> {
+        let book = Uuid::parse_str(address_book_id)
+            .map_err(|_| DomainError::validation_error("Invalid address book ID format"))?;
         let id = Uuid::parse_str(contact_id)
             .map_err(|_| DomainError::validation_error("Invalid contact ID format"))?;
-
-        // Get the current contact
+        self.require_address_book_perm(&book, &caller_id, Permission::Update)
+            .await?;
         let contact = self
             .contact_storage
             .get_contact_by_id(&id)
             .await?
+            .filter(|contact| *contact.address_book_id() == book)
             .ok_or_else(|| DomainError::not_found("Contact", "not found"))?;
-
-        // Check if user has write access to the address book
-        let update_user_id = Uuid::parse_str(&update.user_id)
-            .map_err(|_| DomainError::validation_error("Invalid user ID format"))?;
-        self.require_address_book_perm(
-            contact.address_book_id(),
-            &update_user_id,
-            Permission::Update,
-        )
-        .await?;
+        require_contact_revision(if_match, contact.etag())?;
+        let before = self.generate_vcard(&contact);
 
         // Destructure contact into owned parts for updates
         let parts = contact.into_parts();
@@ -735,21 +762,21 @@ impl ContactUseCase for ContactService {
             merge_text(update.photo_url, parts.photo_url),
             update.birthday.or(parts.birthday),
             update.anniversary.or(parts.anniversary),
-            parts.vcard,                // Will be regenerated
+            parts.vcard,
             Uuid::new_v4().to_string(), // Generate new ETag
             parts.created_at,
             Utc::now(),
         );
 
-        // Generate new vCard data
-        let vcard = self.generate_vcard(&updated_contact);
+        let after = self.generate_vcard(&updated_contact);
+        let vcard = overlay_typed_edits(updated_contact.vcard(), &before, &after);
         updated_contact.set_vcard(vcard);
         let contact_with_vcard = updated_contact;
 
         // Update the contact
         let result = self
             .contact_storage
-            .update_contact(contact_with_vcard)
+            .update_contact(contact_with_vcard, &parts.etag)
             .await?;
         Ok(ContactDto::from(result))
     }
@@ -1213,6 +1240,42 @@ impl ContactUseCase for ContactService {
 
         Ok(vcards)
     }
+}
+
+fn etag_list_matches(header: &str, etag: &str, weak: bool) -> bool {
+    header.split(',').map(str::trim).any(|tag| {
+        let tag = if weak {
+            tag.strip_prefix("W/").unwrap_or(tag)
+        } else {
+            tag
+        };
+        tag == "*" || tag.trim_matches('"') == etag
+    })
+}
+
+fn require_contact_revision(if_match: Option<&str>, etag: &str) -> Result<(), DomainError> {
+    if if_match.is_some_and(|tag| !etag_list_matches(tag, etag, false)) {
+        return Err(DomainError::precondition_failed(
+            "Contact",
+            "Contact was modified",
+        ));
+    }
+    Ok(())
+}
+
+fn single_vcard_uid(vcard: &str) -> Result<Option<String>, DomainError> {
+    let mut cards = ical::VcardParser::new(vcard.as_bytes());
+    let invalid = || DomainError::validation_error("Expected one valid vCard");
+    let card = cards.next().ok_or_else(invalid)?.map_err(|_| invalid())?;
+    if cards.next().is_some() {
+        return Err(invalid());
+    }
+    Ok(card.properties.into_iter().find_map(|property| {
+        if !property.name.eq_ignore_ascii_case("UID") {
+            return None;
+        }
+        property.value.filter(|value| !value.trim().is_empty())
+    }))
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

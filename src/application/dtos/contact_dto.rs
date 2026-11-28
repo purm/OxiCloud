@@ -83,6 +83,9 @@ pub struct ContactDto {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub etag: String,
+    /// CardDAV serialization only; never included in the REST contact DTO.
+    #[serde(skip)]
+    pub vcard: String,
 }
 
 impl Default for ContactDto {
@@ -107,6 +110,7 @@ impl Default for ContactDto {
             created_at: Utc::now(),
             updated_at: Utc::now(),
             etag: uuid::Uuid::new_v4().to_string(),
+            vcard: String::new(),
         }
     }
 }
@@ -134,6 +138,7 @@ impl From<Contact> for ContactDto {
             created_at: parts.created_at,
             updated_at: parts.updated_at,
             etag: parts.etag,
+            vcard: parts.vcard,
         }
     }
 }
@@ -172,14 +177,6 @@ pub struct UpdateContactDto {
     pub photo_url: Option<String>,
     pub birthday: Option<NaiveDate>,
     pub anniversary: Option<NaiveDate>,
-    pub user_id: String, // User updating the contact
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateContactVCardDto {
-    pub address_book_id: String,
-    pub vcard: String,
-    pub user_id: String, // User creating the contact
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

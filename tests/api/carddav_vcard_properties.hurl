@@ -100,6 +100,8 @@ GET {{base_url}}/carddav/{{default_book_id}}/dav-err-vcard-props.vcf
 Authorization: Bearer {{admin_token}}
 
 HTTP 200
+[Captures]
+original_etag: header "ETag"
 [Asserts]
 # The bare number, with URI scheme stripped and unchanged
 # through the parser's first-colon split. Pre-fix this would
@@ -123,6 +125,73 @@ body contains "TYPE=HOME"
 # Sanity: pre-existing EMAIL path still round-trips.
 body contains "regression@example.com"
 
+# CardDAV replacement used to delete and recreate the row. Malformed data
+# must leave it intact, and a valid replacement must keep the REST ID.
+GET {{base_url}}/api/address-books/{{default_book_id}}/contacts?search=Regression%20VCard
+Authorization: Bearer {{admin_token}}
+
+HTTP 200
+[Captures]
+contact_id: jsonpath "$[0].id"
+
+PUT {{base_url}}/carddav/{{default_book_id}}/dav-err-vcard-props.vcf
+Authorization: Bearer {{admin_token}}
+Content-Type: text/vcard
+If-Match: {{original_etag}}
+```
+BEGIN:VCARD
+VERSION:3.0
+UID:dav-err-vcard-props
+FN:Unfinished card
+```
+
+HTTP 400
+
+PUT {{base_url}}/carddav/{{default_book_id}}/dav-err-vcard-props.vcf
+Authorization: Bearer {{admin_token}}
+Content-Type: text/vcard
+If-Match: {{original_etag}}
+```
+BEGIN:VCARD
+VERSION:3.0
+UID:dav-err-vcard-props
+FN:Updated through CardDAV
+N:CardDAV;Updated;;;
+X-OXI-ROUNDTRIP:Custom client data
+END:VCARD
+```
+
+HTTP 204
+
+GET {{base_url}}/api/address-books/{{default_book_id}}/contacts/{{contact_id}}
+Authorization: Bearer {{admin_token}}
+
+HTTP 200
+[Asserts]
+jsonpath "$.full_name" == "Updated through CardDAV"
+
+PUT {{base_url}}/api/address-books/{{default_book_id}}/contacts/{{contact_id}}
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+If-Match: {{original_etag}}
+{ "notes": "Stale edit must not take effect" }
+
+HTTP 412
+
+PUT {{base_url}}/api/address-books/{{default_book_id}}/contacts/{{contact_id}}
+Authorization: Bearer {{admin_token}}
+Content-Type: application/json
+{ "notes": "Edited in the browser" }
+
+HTTP 200
+
+GET {{base_url}}/carddav/{{default_book_id}}/dav-err-vcard-props.vcf
+Authorization: Bearer {{admin_token}}
+
+HTTP 200
+[Asserts]
+body contains "NOTE:Edited in the browser"
+body contains "X-OXI-ROUNDTRIP:Custom client data"
 
 # ─────────────────────────────────────────────────────────────
 # Step 5 — Cleanup: delete the vCard so downstream files

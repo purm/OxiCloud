@@ -99,8 +99,14 @@ impl ContactStoragePort for ContactStorageAdapter {
         self.contact_repository.create_contact(contact).await
     }
 
-    async fn update_contact(&self, contact: Contact) -> Result<Contact, DomainError> {
-        self.contact_repository.update_contact(contact).await
+    async fn update_contact(
+        &self,
+        contact: Contact,
+        expected_etag: &str,
+    ) -> Result<Contact, DomainError> {
+        self.contact_repository
+            .update_contact(contact, expected_etag)
+            .await
     }
 
     async fn delete_contact(&self, id: &Uuid) -> Result<(), DomainError> {

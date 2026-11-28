@@ -240,6 +240,7 @@ fn user_to_contact(user: PublicUserDto) -> ContactDto {
         created_at: chrono::Utc::now(),
         updated_at: chrono::Utc::now(),
         etag: user.id,
+        vcard: String::new(),
     }
 }
 
@@ -731,26 +732,7 @@ pub async fn update_contact(
         return system_book_readonly();
     }
 
-    // ETag check: fetch current contact first, compare against If-Match.
     let if_match = headers.get(header::IF_MATCH).and_then(|v| v.to_str().ok());
-
-    if if_match.is_some() {
-        match state
-            .contact_service
-            .get_contact(&contact_id, auth_user.id)
-            .await
-        {
-            Ok(current) => {
-                if !if_match_passes(if_match, &current.etag) {
-                    return AppError::precondition_failed(
-                        "Contact was modified — fetch the latest version and retry",
-                    )
-                    .into_response();
-                }
-            }
-            Err(err) => return domain_err_to_response(err),
-        }
-    }
 
     let dto = UpdateContactDto {
         full_name: body.full_name,
@@ -766,10 +748,13 @@ pub async fn update_contact(
         photo_url: body.photo_url,
         birthday: body.birthday,
         anniversary: body.anniversary,
-        user_id: auth_user.id.to_string(),
     };
 
-    match state.contact_service.update_contact(&contact_id, dto).await {
+    match state
+        .contact_service
+        .update_contact_with_perms(&book_id, &contact_id, auth_user.id, dto, if_match)
+        .await
+    {
         Ok(contact) => {
             let etag = contact.etag.clone();
             with_etag((StatusCode::OK, Json(contact)).into_response(), &etag)

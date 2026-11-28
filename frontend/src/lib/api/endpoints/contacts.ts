@@ -90,12 +90,17 @@ export function getContact(
 export function updateContact(
 	bookId: string,
 	contactId: string,
-	update: ContactUpdate
+	update: ContactUpdate,
+	etag?: string
 ): Promise<Contact> {
 	return apiJson<Contact>(`${contactsUrl(bookId)}/${enc(contactId)}`, {
 		method: 'PUT',
 		credentials: 'same-origin',
-		headers: { ...JSON_HEADERS, ...getCsrfHeaders() },
+		headers: {
+			...JSON_HEADERS,
+			...getCsrfHeaders(),
+			...(etag ? { 'If-Match': `"${etag}"` } : {})
+		},
 		body: JSON.stringify(update)
 	});
 }

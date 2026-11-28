@@ -8,7 +8,12 @@ pub type ContactRepositoryResult<T> = Result<T, DomainError>;
 
 pub trait ContactRepository: Send + Sync + 'static {
     async fn create_contact(&self, contact: Contact) -> ContactRepositoryResult<Contact>;
-    async fn update_contact(&self, contact: Contact) -> ContactRepositoryResult<Contact>;
+    /// Replace only the revision the caller read, without changing its identity.
+    async fn update_contact(
+        &self,
+        contact: Contact,
+        expected_etag: &str,
+    ) -> ContactRepositoryResult<Contact>;
     async fn delete_contact(&self, id: &Uuid) -> ContactRepositoryResult<()>;
     async fn get_contact_by_id(&self, id: &Uuid) -> ContactRepositoryResult<Option<Contact>>;
     async fn get_contact_by_uid(

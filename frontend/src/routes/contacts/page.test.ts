@@ -1,5 +1,6 @@
 import { it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
+import { ApiError } from '$lib/api/client';
 
 vi.mock('$lib/api/endpoints/contacts', () => ({
 	createContact: vi.fn(),
@@ -13,6 +14,7 @@ vi.mock('$lib/api/endpoints/contacts', () => ({
 import {
 	createContact,
 	deleteContact,
+	getContact,
 	listAddressBooks,
 	listContacts,
 	updateContact,
@@ -207,6 +209,26 @@ it('edits a contact and swaps the updated row into the list', async () => {
 	await waitFor(() =>
 		expect(within(screen.getByTestId('contacts-detail')).getByText('Ada King')).toBeTruthy()
 	);
+});
+
+it('keeps the draft when a different client has already edited the contact', async () => {
+	m(updateContact).mockRejectedValueOnce(
+		new ApiError(412, 'Precondition Failed', '/api/address-books')
+	);
+	m(getContact).mockResolvedValueOnce(contact({ full_name: 'Edited elsewhere', etag: 'e2' }));
+	render(ContactsPage);
+
+	// A stale web form must submit its original revision and never blindly retry.
+	const name = (await screen.findByTestId('contacts-field-full-name')) as HTMLInputElement;
+	await fireEvent.input(name, { target: { value: 'My draft' } });
+	await fireEvent.submit(screen.getByTestId('contacts-form'));
+	expect(await screen.findByRole('alert')).toBeTruthy();
+	expect(name.value).toBe('My draft');
+	expect(m(updateContact).mock.calls[0][3]).toBe('e1');
+	expect((screen.getByTestId('contacts-save') as HTMLButtonElement).disabled).toBe(true);
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Discard edits and reload' }));
+	await waitFor(() => expect(name.value).toBe('Edited elsewhere'));
 });
 
 it('opens the form for a contact as soon as its row is clicked', async () => {

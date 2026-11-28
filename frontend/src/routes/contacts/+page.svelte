@@ -7,9 +7,11 @@
 	import { t } from '$lib/i18n/index.svelte';
 	import { formatDate } from '$lib/utils/display';
 	import { COUNTRIES } from '$lib/utils/countries';
+	import { ApiError } from '$lib/api/client';
 	import {
 		createContact,
 		deleteContact,
+		getContact,
 		listAddressBooks,
 		listContacts,
 		updateContact,
@@ -68,6 +70,8 @@
 	let editing = $state(false);
 	let creating = $state(false);
 	let saving = $state(false);
+	let editingEtag = $state<string | undefined>();
+	let editConflict = $state(false);
 	let saveError = $state<string | null>(null);
 	let deleteError = $state<string | null>(null);
 	let form = $state<ContactForm | null>(null);
@@ -292,11 +296,15 @@
 		saveError = null;
 		creating = false;
 		editing = true;
+		editingEtag = selected.etag;
+		editConflict = false;
 	}
 
 	function cancelForm() {
 		editing = false;
 		creating = false;
+		editingEtag = undefined;
+		editConflict = false;
 		form = null;
 		saveError = null;
 		countryOpen = null;
@@ -397,13 +405,16 @@
 
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
-		if (!form || !bookId) return;
+		const draft = form;
+		const destination = bookId;
+		if (!draft || !destination || saving || editConflict) return;
 		if (!creating && !selectedId) return;
 		saving = true;
 		saveError = null;
 		try {
 			if (creating) {
-				const created = await createContact(bookId, buildCreate(form));
+				const created = await createContact(destination, buildCreate(draft));
+				if (form !== draft || bookId !== destination) return;
 				query = '';
 				editing = false;
 				creating = false;
@@ -415,12 +426,39 @@
 				selectContact(created.id);
 				mobileDetail = false;
 			} else if (selectedId) {
-				const updated = await updateContact(bookId, selectedId, buildUpdate(form));
+				const updated = await updateContact(
+					destination,
+					selectedId,
+					buildUpdate(draft),
+					editingEtag
+				);
+				if (bookId !== destination) return;
 				contacts = contacts.map((c) => (c.id === updated.id ? updated : c));
+				if (form !== draft) return;
 				editing = false;
 				form = null;
 				mobileDetail = false;
 			}
+		} catch (e) {
+			if (form !== draft || bookId !== destination) return;
+			if (e instanceof ApiError && e.status === 412) editConflict = true;
+			else saveError = errorMessage(e);
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function reloadLatestContact() {
+		const id = selectedId;
+		const book = bookId;
+		if (!id || !editConflict || saving) return;
+		saving = true;
+		saveError = null;
+		try {
+			const latest = await getContact(book, id);
+			if (book !== bookId || id !== selectedId || !editConflict) return;
+			contacts = contacts.map((contact) => (contact.id === id ? latest : contact));
+			startEdit();
 		} catch (e) {
 			saveError = errorMessage(e);
 		} finally {
@@ -712,7 +750,7 @@
 								<button
 									type="submit"
 									class="btn btn-primary"
-									disabled={saving}
+									disabled={saving || editConflict}
 									aria-label={saving ? t('common.saving', 'Saving…') : t('common.save', 'Save')}
 									data-testid="contacts-save"
 								>
@@ -726,6 +764,22 @@
 
 						{#if saveError}
 							<p class="status status--error">{saveError}</p>
+						{/if}
+						{#if editConflict}
+							<p class="form-error" role="alert">
+								{t(
+									'contacts.edit_conflict',
+									'This contact changed elsewhere. Your edits have not been saved.'
+								)}
+							</p>
+							<button
+								type="button"
+								class="btn btn-secondary"
+								onclick={() => void reloadLatestContact()}
+								disabled={saving}
+							>
+								{t('contacts.discard_reload', 'Discard edits and reload')}
+							</button>
 						{/if}
 						{#if deleteError}
 							<p class="status status--error">{deleteError}</p>

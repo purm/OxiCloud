@@ -2,8 +2,8 @@ use crate::application::dtos::address_book_dto::{
     AddressBookDto, CreateAddressBookDto, UpdateAddressBookDto,
 };
 use crate::application::dtos::contact_dto::{
-    ContactDto, ContactGroupDto, CreateContactDto, CreateContactGroupDto, CreateContactVCardDto,
-    GroupMembershipDto, UpdateContactDto, UpdateContactGroupDto,
+    ContactDto, ContactGroupDto, CreateContactDto, CreateContactGroupDto, GroupMembershipDto,
+    UpdateContactDto, UpdateContactGroupDto,
 };
 use crate::common::errors::DomainError;
 use crate::domain::entities::contact::{AddressBook, Contact, ContactGroup};
@@ -46,7 +46,11 @@ pub trait ContactStoragePort: Send + Sync + 'static {
 
     // ── Contacts ─────────────────────────────────────────────────
     async fn create_contact(&self, contact: Contact) -> Result<Contact, DomainError>;
-    async fn update_contact(&self, contact: Contact) -> Result<Contact, DomainError>;
+    async fn update_contact(
+        &self,
+        contact: Contact,
+        expected_etag: &str,
+    ) -> Result<Contact, DomainError>;
     async fn delete_contact(&self, id: &Uuid) -> Result<(), DomainError>;
     async fn get_contact_by_id(&self, id: &Uuid) -> Result<Option<Contact>, DomainError>;
     /// Indexed single-row lookup by vCard UID within a specific book.
@@ -148,14 +152,24 @@ pub trait AddressBookUseCase: Send + Sync + 'static {
 pub trait ContactUseCase: Send + Sync + 'static {
     // Contact operations
     async fn create_contact(&self, dto: CreateContactDto) -> Result<ContactDto, DomainError>;
-    async fn create_contact_from_vcard(
+    /// Replace a CardDAV contact in place, or create it when its UID is new.
+    /// Returns the written contact and whether it was created.
+    async fn put_contact_vcard_with_perms(
         &self,
-        dto: CreateContactVCardDto,
-    ) -> Result<ContactDto, DomainError>;
-    async fn update_contact(
+        address_book_id: &str,
+        uri_uid: &str,
+        vcard: &str,
+        caller_id: Uuid,
+        if_match: Option<&str>,
+        if_none_match: Option<&str>,
+    ) -> Result<(ContactDto, bool), DomainError>;
+    async fn update_contact_with_perms(
         &self,
+        address_book_id: &str,
         contact_id: &str,
+        caller_id: Uuid,
         update: UpdateContactDto,
+        if_match: Option<&str>,
     ) -> Result<ContactDto, DomainError>;
     async fn delete_contact(&self, contact_id: &str, user_id: Uuid) -> Result<(), DomainError>;
     async fn get_contact(&self, contact_id: &str, user_id: Uuid)

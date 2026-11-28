@@ -67,6 +67,7 @@ mod tests {
             created_at: Utc.with_ymd_and_hms(2025, 1, 1, 0, 0, 0).unwrap(),
             updated_at: Utc.with_ymd_and_hms(2025, 3, 10, 8, 30, 0).unwrap(),
             etag: "etag-abc123".to_string(),
+            vcard: String::new(),
         }
     }
 
@@ -91,6 +92,7 @@ mod tests {
             created_at: Utc.with_ymd_and_hms(2025, 2, 1, 0, 0, 0).unwrap(),
             updated_at: Utc.with_ymd_and_hms(2025, 2, 1, 0, 0, 0).unwrap(),
             etag: "etag-def456".to_string(),
+            vcard: String::new(),
         }
     }
 

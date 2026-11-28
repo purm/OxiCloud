@@ -421,6 +421,15 @@ impl Contact {
         self.uid = uid;
     }
 
+    /// A full vCard replacement changes content, not the row that groups
+    /// reference or the UID published to clients.
+    pub fn retain_identity_of(&mut self, existing: &Self) {
+        self.id = existing.id;
+        self.address_book_id = existing.address_book_id;
+        self.uid.clone_from(&existing.uid);
+        self.created_at = existing.created_at;
+    }
+
     // --- Collection mutators ---
     pub fn push_email(&mut self, e: Email) {
         self.email.push(e);

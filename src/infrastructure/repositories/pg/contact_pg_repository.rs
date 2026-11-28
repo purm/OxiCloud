@@ -141,7 +141,11 @@ impl ContactRepository for ContactPgRepository {
         Self::row_to_contact(&row)
     }
 
-    async fn update_contact(&self, contact: Contact) -> ContactRepositoryResult<Contact> {
+    async fn update_contact(
+        &self,
+        contact: Contact,
+        expected_etag: &str,
+    ) -> ContactRepositoryResult<Contact> {
         let now = Utc::now();
         // Convert domain entities to persistence DTOs for JSONB serialization
         let email_dtos = emails_to_persistence(contact.email());
@@ -172,7 +176,7 @@ impl ContactRepository for ContactPgRepository {
                 vcard = $14,
                 etag = $15,
                 updated_at = $16
-            WHERE id = $17
+            WHERE id = $17 AND etag = $18
             RETURNING 
                 id, address_book_id, uid, full_name, first_name, last_name, nickname,
                 email, phone, address, organization, title, notes, photo_url,
@@ -196,9 +200,13 @@ impl ContactRepository for ContactPgRepository {
         .bind(updated_contact.etag())
         .bind(now)
         .bind(updated_contact.id())
-        .fetch_one(&*self.pool)
+        .bind(expected_etag)
+        .fetch_optional(&*self.pool)
         .await
-        .map_err(|e| DomainError::database_error(format!("Failed to update contact: {}", e)))?;
+        .map_err(|e| DomainError::database_error(format!("Failed to update contact: {}", e)))?
+        .ok_or_else(|| {
+            DomainError::precondition_failed("Contact", "Contact was modified or deleted")
+        })?;
 
         Self::row_to_contact(&row)
     }

@@ -357,6 +357,7 @@ fn make_contacts(n: usize) -> Vec<ContactDto> {
                 created_at: created,
                 updated_at: updated,
                 etag: format!("etag-{i:05}"),
+                vcard: String::new(),
             }
         })
         .collect()
