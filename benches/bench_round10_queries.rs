@@ -359,7 +359,10 @@ async fn section_group_count(pool: &Arc<PgPool>, passes: usize) {
     let repo = ContactGroupPgRepository::new(pool.clone());
     let (before_ms, b) = timed(passes.min(60), || async {
         // BEFORE: full hydration, count, throw away.
-        repo.get_contacts_in_group(&group).await.unwrap().len() as i64
+        repo.get_contacts_in_group(&group, None, None, 0)
+            .await
+            .unwrap()
+            .len() as i64
     })
     .await;
     let (after_ms, a) = timed(passes.min(60), || async {

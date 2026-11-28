@@ -992,6 +992,22 @@ HTTP 200
 jsonpath "$" count == 1
 jsonpath "$[0].id" == "{{idor_bob_contact}}"
 
+# Group search and pagination apply to the scoped membership query.
+GET {{base_url}}/api/address-books/{{idor_bob_book}}/groups/{{idor_bob_group}}/contacts?search=Bob&limit=1
+Authorization: Bearer {{bob_token}}
+
+HTTP 200
+[Asserts]
+jsonpath "$" count == 1
+jsonpath "$[0].id" == "{{idor_bob_contact}}"
+
+GET {{base_url}}/api/address-books/{{idor_bob_book}}/groups/{{idor_bob_group}}/contacts?search=Bob&limit=1&offset=1
+Authorization: Bearer {{bob_token}}
+
+HTTP 200
+[Asserts]
+jsonpath "$" count == 0
+
 
 # Step 38 — Cleanup.
 DELETE {{base_url}}/api/address-books/{{idor_bob_book}}

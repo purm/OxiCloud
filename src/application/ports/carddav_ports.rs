@@ -108,7 +108,13 @@ pub trait ContactStoragePort: Send + Sync + 'static {
         group_id: &Uuid,
         contact_id: &Uuid,
     ) -> Result<(), DomainError>;
-    async fn get_contacts_in_group(&self, group_id: &Uuid) -> Result<Vec<Contact>, DomainError>;
+    async fn get_contacts_in_group(
+        &self,
+        group_id: &Uuid,
+        search: Option<&str>,
+        limit: Option<i64>,
+        offset: i64,
+    ) -> Result<Vec<Contact>, DomainError>;
     /// Membership count without hydrating the contacts (vCard TEXT +
     /// 3 JSONB parses per row) — for group summary DTOs.
     async fn count_contacts_in_group(&self, group_id: &Uuid) -> Result<i64, DomainError>;
@@ -246,10 +252,14 @@ pub trait ContactUseCase: Send + Sync + 'static {
         dto: GroupMembershipDto,
         user_id: Uuid,
     ) -> Result<(), DomainError>;
-    async fn list_contacts_in_group(
+    async fn list_contacts_in_group_with_perms(
         &self,
+        book_id: &str,
         group_id: &str,
-        user_id: Uuid,
+        caller_id: Uuid,
+        search: Option<&str>,
+        limit: Option<i64>,
+        offset: i64,
     ) -> Result<Vec<ContactDto>, DomainError>;
     async fn list_groups_for_contact(
         &self,

@@ -77,8 +77,13 @@ pub trait ContactGroupRepository: Send + Sync + 'static {
         group_id: &Uuid,
         contact_id: &Uuid,
     ) -> ContactRepositoryResult<()>;
-    async fn get_contacts_in_group(&self, group_id: &Uuid)
-    -> ContactRepositoryResult<Vec<Contact>>;
+    async fn get_contacts_in_group(
+        &self,
+        group_id: &Uuid,
+        search: Option<&str>,
+        limit: Option<i64>,
+        offset: i64,
+    ) -> ContactRepositoryResult<Vec<Contact>>;
     /// Membership count only — for group summaries that don't need the
     /// contacts hydrated (each row carries the full vCard TEXT plus three
     /// JSONB arrays; counting must not pay for any of that).

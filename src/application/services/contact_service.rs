@@ -1113,13 +1113,20 @@ impl ContactUseCase for ContactService {
         Ok(())
     }
 
-    async fn list_contacts_in_group(
+    async fn list_contacts_in_group_with_perms(
         &self,
+        book_id: &str,
         group_id: &str,
-        user_id: Uuid,
+        caller_id: Uuid,
+        search: Option<&str>,
+        limit: Option<i64>,
+        offset: i64,
     ) -> Result<Vec<ContactDto>, DomainError> {
         let id = Uuid::parse_str(group_id)
             .map_err(|_| DomainError::validation_error("Invalid group ID format"))?;
+        let book = Uuid::parse_str(book_id)
+            .map_err(|_| DomainError::validation_error("Invalid address book ID format"))?;
+        self.require_address_book_read(&book, &caller_id).await?;
 
         // Get the group
         let group = self
@@ -1129,11 +1136,15 @@ impl ContactUseCase for ContactService {
             .ok_or_else(|| DomainError::not_found("Contact group", "not found"))?;
 
         // Check if user has access to the address book
-        self.require_address_book_read(group.address_book_id(), &user_id)
-            .await?;
+        if *group.address_book_id() != book {
+            return Err(DomainError::not_found("Contact group", "not found"));
+        }
 
         // Get contacts in group
-        let contacts = self.contact_storage.get_contacts_in_group(&id).await?;
+        let contacts = self
+            .contact_storage
+            .get_contacts_in_group(&id, search, limit, offset)
+            .await?;
         let dtos = contacts.into_iter().map(ContactDto::from).collect();
 
         Ok(dtos)

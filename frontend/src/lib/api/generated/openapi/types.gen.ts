@@ -7167,7 +7167,20 @@ export type ListContactsInGroupData = {
          */
         group_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Page size (up to 500)
+         */
+        limit?: number;
+        /**
+         * Result offset
+         */
+        offset?: number;
+        /**
+         * Search within the group
+         */
+        search?: string;
+    };
     url: '/api/address-books/{book_id}/groups/{group_id}/contacts';
 };
 

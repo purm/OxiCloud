@@ -1034,6 +1034,9 @@ pub async fn delete_group(
     params(
         ("book_id"  = String, Path, description = "Address book UUID"),
         ("group_id" = String, Path, description = "Group UUID"),
+        ("limit" = Option<i64>, Query, description = "Page size (up to 500)"),
+        ("offset" = Option<i64>, Query, description = "Result offset"),
+        ("search" = Option<String>, Query, description = "Search within the group"),
     ),
     responses(
         (status = 200, body = Vec<ContactDto>, description = "Contacts in the group"),
@@ -1047,13 +1050,28 @@ pub async fn list_contacts_in_group(
     State(state): State<ContactsApiState>,
     auth_user: AuthUser,
     Path((book_id, group_id)): Path<(String, String)>,
+    Query(query): Query<ListQuery>,
 ) -> impl IntoResponse {
     if book_id == SYSTEM_BOOK_ID {
         return AppError::not_found("System address book has no groups").into_response();
     }
+    let search = query
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|term| !term.is_empty());
+    let limit = (search.is_some() || query.limit.is_some() || query.offset.is_some())
+        .then(|| search_limit(query.limit));
     match state
         .contact_service
-        .list_contacts_in_group(&group_id, auth_user.id)
+        .list_contacts_in_group_with_perms(
+            &book_id,
+            &group_id,
+            auth_user.id,
+            search,
+            limit,
+            query.offset.unwrap_or_default().max(0),
+        )
         .await
     {
         Ok(contacts) => (StatusCode::OK, Json(contacts)).into_response(),

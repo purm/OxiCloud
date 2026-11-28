@@ -220,9 +220,15 @@ impl ContactStoragePort for ContactStorageAdapter {
             .await
     }
 
-    async fn get_contacts_in_group(&self, group_id: &Uuid) -> Result<Vec<Contact>, DomainError> {
+    async fn get_contacts_in_group(
+        &self,
+        group_id: &Uuid,
+        search: Option<&str>,
+        limit: Option<i64>,
+        offset: i64,
+    ) -> Result<Vec<Contact>, DomainError> {
         self.contact_group_repository
-            .get_contacts_in_group(group_id)
+            .get_contacts_in_group(group_id, search, limit, offset)
             .await
     }
 

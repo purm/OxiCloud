@@ -2,18 +2,23 @@ import { it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 
 vi.mock('$lib/api/endpoints/contacts', () => ({
+	changeGroupMembership: vi.fn(),
 	createContact: vi.fn(),
+	createContactGroup: vi.fn(),
 	deleteContact: vi.fn(),
 	getContact: vi.fn(),
 	listAddressBooks: vi.fn(),
+	listContactGroups: vi.fn(),
 	listContacts: vi.fn(),
 	updateContact: vi.fn()
 }));
 
 import {
+	changeGroupMembership,
 	createContact,
 	deleteContact,
 	listAddressBooks,
+	listContactGroups,
 	listContacts,
 	updateContact,
 	type AddressBook,
@@ -72,7 +77,40 @@ function contact(overrides: Partial<Contact> = {}): Contact {
 beforeEach(() => {
 	vi.clearAllMocks();
 	m(listAddressBooks).mockResolvedValue([book]);
+	m(listContactGroups).mockResolvedValue([]);
 	m(listContacts).mockResolvedValue([contact()]);
+});
+
+it('filters a book by contact group and adds selected members', async () => {
+	m(listContactGroups).mockResolvedValue([
+		{ id: 'friends', address_book_id: book.id, name: 'Friends' }
+	]);
+	m(listContacts).mockResolvedValue([
+		contact(),
+		contact({ id: 'c2', uid: 'c2@oxicloud', full_name: 'Grace Hopper' })
+	]);
+	m(changeGroupMembership).mockResolvedValue(undefined);
+	render(ContactsPage);
+
+	const filter = await screen.findByLabelText('Contact group');
+	await screen.findByRole('checkbox', { name: 'Select Ada Lovelace for group actions' });
+	await fireEvent.change(filter, { target: { value: 'friends' } });
+	await waitFor(() =>
+		expect(listContacts).toHaveBeenLastCalledWith(
+			book.id,
+			expect.objectContaining({ groupId: 'friends', limit: 200, offset: 0 })
+		)
+	);
+	await fireEvent.click(
+		await screen.findByRole('checkbox', { name: 'Select Ada Lovelace for group actions' })
+	);
+	await fireEvent.click(
+		screen.getByRole('checkbox', { name: 'Select Grace Hopper for group actions' })
+	);
+	await fireEvent.click(screen.getByRole('button', { name: 'Add selected' }));
+	await waitFor(() => expect(changeGroupMembership).toHaveBeenCalledTimes(2));
+	expect(changeGroupMembership).toHaveBeenCalledWith(book.id, 'friends', 'c1', true);
+	expect(changeGroupMembership).toHaveBeenCalledWith(book.id, 'friends', 'c2', true);
 });
 
 it('loads the first address book and opens its first contact for editing', async () => {
@@ -254,7 +292,7 @@ it('suggests countries as you type and still accepts free text', async () => {
 
 	await fireEvent.input(country, { target: { value: 'Atlantis' } });
 	expect(country.value).toBe('Atlantis');
-	expect(screen.queryByRole('option')).toBeNull();
+	expect(screen.queryByRole('listbox')).toBeNull();
 });
 
 it('opens the detail screen on a row click and returns with Back', async () => {

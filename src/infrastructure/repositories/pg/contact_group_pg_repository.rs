@@ -208,6 +208,9 @@ impl ContactGroupRepository for ContactGroupPgRepository {
     async fn get_contacts_in_group(
         &self,
         group_id: &Uuid,
+        search: Option<&str>,
+        limit: Option<i64>,
+        offset: i64,
     ) -> ContactRepositoryResult<Vec<Contact>> {
         let rows = sqlx::query(
             r#"
@@ -222,10 +225,17 @@ impl ContactGroupRepository for ContactGroupPgRepository {
             INNER JOIN carddav.contact_groups g
                 ON g.id = gm.group_id AND g.address_book_id = c.address_book_id
             WHERE gm.group_id = $1
-            ORDER BY c.full_name, c.first_name, c.last_name
+              AND ($2::text IS NULL OR c.full_name ILIKE $2 OR c.first_name ILIKE $2
+                   OR c.last_name ILIKE $2 OR c.nickname ILIKE $2
+                   OR c.email::text ILIKE $2 OR c.phone::text ILIKE $2 OR c.organization ILIKE $2)
+            ORDER BY c.full_name, c.first_name, c.last_name, c.id
+            LIMIT $3 OFFSET $4
             "#,
         )
         .bind(group_id)
+        .bind(search.map(super::like_escape))
+        .bind(limit)
+        .bind(offset)
         .fetch_all(self.pool.as_ref())
         .await
         .map_err(|e| {

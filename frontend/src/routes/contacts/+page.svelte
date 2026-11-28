@@ -7,14 +7,19 @@
 	import { t } from '$lib/i18n/index.svelte';
 	import { formatDate } from '$lib/utils/display';
 	import { COUNTRIES } from '$lib/utils/countries';
+	import { promptDialog } from '$lib/stores/dialogs.svelte';
 	import {
+		changeGroupMembership,
 		createContact,
+		createContactGroup,
 		deleteContact,
 		listAddressBooks,
+		listContactGroups,
 		listContacts,
 		updateContact,
 		type AddressBook,
 		type Contact,
+		type ContactGroup,
 		type ContactCreate,
 		type ContactUpdate
 	} from '$lib/api/endpoints/contacts';
@@ -76,6 +81,12 @@
 	let countryDropUp = $state(false);
 	let booksOpen = $state(false);
 	let mobileDetail = $state(false);
+	let groups = $state<ContactGroup[]>([]);
+	let groupId = $state('');
+	let targetGroupId = $state('');
+	let memberIds = $state<string[]>([]);
+	let groupBusy = $state(false);
+	let groupError = $state<string | null>(null);
 
 	const realBooks = $derived(books.filter((b) => !b.is_system));
 	const directoryBook = $derived(books.find((b) => b.is_system) ?? null);
@@ -85,6 +96,32 @@
 		mode === 'contacts' && !!selectedBook && !selectedBook.is_readonly && !selectedBook.is_system
 	);
 	const searching = $derived(query.trim().length > 0);
+	const selectedGroup = $derived(
+		groups.find((group) => group.id === groupId && group.address_book_id === bookId)
+	);
+
+	$effect(() => {
+		const id = mode === 'contacts' ? bookId : '';
+		groups = [];
+		groupId = '';
+		targetGroupId = '';
+		memberIds = [];
+		groupError = null;
+		if (!id) return;
+		const request = new AbortController();
+		void listContactGroups(id, request.signal).then(
+			(rows) => {
+				if (request.signal.aborted) return;
+				const loadedIds = new Set(rows.map((row) => row.id));
+				groups = [...rows, ...groups.filter((group) => !loadedIds.has(group.id))];
+				if (!targetGroupId) targetGroupId = groups[0]?.id ?? '';
+			},
+			(e) => {
+				if (!request.signal.aborted) groupError = errorMessage(e);
+			}
+		);
+		return () => request.abort();
+	});
 
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
 	let requestSeq = 0;
@@ -176,7 +213,8 @@
 			const rows = await listContacts(id, {
 				limit: PAGE_SIZE,
 				offset: reset ? 0 : contacts.length,
-				search: term || undefined
+				search: term || undefined,
+				groupId: selectedGroup?.id
 			});
 			if (seq !== requestSeq) return;
 			contacts = reset ? rows : [...contacts, ...rows];
@@ -199,6 +237,72 @@
 		}
 	}
 
+	function pickGroup(event: Event & { currentTarget: HTMLSelectElement }) {
+		groupId = event.currentTarget.value;
+		memberIds = [];
+		groupError = null;
+		selectedId = null;
+		cancelForm();
+		void loadContacts(true);
+	}
+
+	async function newGroup() {
+		if (!canEdit) return;
+		const id = bookId;
+		await promptDialog({
+			title: t('contacts.new_group', 'New contact group'),
+			confirmText: t('common.create', 'Create'),
+			action: async (name) => {
+				const value = name.trim();
+				if (!value) return;
+				const created = await createContactGroup(id, value);
+				if (bookId === id) {
+					groups = [...groups, created];
+					targetGroupId = created.id;
+				}
+			}
+		});
+	}
+
+	async function applyMembership(add: boolean) {
+		const id = bookId;
+		const group = add ? targetGroupId : selectedGroup?.id;
+		const ids = [...memberIds];
+		if (!canEdit || !group || !ids.length || groupBusy) return;
+		groupBusy = true;
+		groupError = null;
+		try {
+			// Only a bounded number of writes at a time; keep failed rows
+			// selected rather than reporting a partial mutation as success.
+			const failed: string[] = [];
+			let firstError: string | null = null;
+			for (let index = 0; index < ids.length; index += 6) {
+				const batch = ids.slice(index, index + 6);
+				const results = await Promise.allSettled(
+					batch.map((contact) => changeGroupMembership(id, group, contact, add))
+				);
+				results.forEach((result, pos) => {
+					if (result.status === 'rejected') {
+						failed.push(batch[pos]);
+						firstError ??= errorMessage(result.reason);
+					}
+				});
+			}
+			if (bookId !== id) return;
+			memberIds = failed;
+			if (firstError) {
+				groupError = t(
+					'contacts.group_partial_error',
+					{ count: failed.length, error: firstError },
+					'Could not change group membership for {{count}} contacts: {{error}}'
+				);
+			}
+			if (selectedGroup?.id === group) await loadContacts(true);
+		} finally {
+			groupBusy = false;
+		}
+	}
+
 	function pickBook(id: string) {
 		booksOpen = false;
 		if (id === bookId) return;
@@ -215,6 +319,7 @@
 	function onSearchInput() {
 		clearTimeout(searchTimer);
 		searchTimer = setTimeout(() => {
+			memberIds = [];
 			cancelForm();
 			void loadContacts(true);
 		}, SEARCH_DEBOUNCE_MS);
@@ -590,6 +695,56 @@
 		</label>
 	</div>
 
+	{#if mode === 'contacts' && selectedBook}
+		<div class="contacts__group-actions">
+			<label>
+				<span>{t('contacts.group_filter', 'Contact group')}</span>
+				<select class="form-input" value={groupId} onchange={pickGroup} disabled={groupBusy}>
+					<option value="">{t('contacts.all_groups', 'All contacts')}</option>
+					{#each groups as group (group.id)}
+						<option value={group.id}>{group.name}</option>
+					{/each}
+				</select>
+			</label>
+			{#if canEdit}
+				<button type="button" class="btn btn-secondary" onclick={() => void newGroup()}>
+					{t('contacts.new_group', 'New contact group')}
+				</button>
+				{#if groups.length}
+					<label>
+						<span>{t('contacts.target_group', 'Add to contact group')}</span>
+						<select class="form-input" bind:value={targetGroupId} disabled={groupBusy}>
+							{#each groups as group (group.id)}
+								<option value={group.id}>{group.name}</option>
+							{/each}
+						</select>
+					</label>
+					<button
+						type="button"
+						class="btn btn-secondary"
+						disabled={!memberIds.length || groupBusy}
+						onclick={() => void applyMembership(true)}
+					>
+						{t('contacts.add_to_group', 'Add selected')}
+					</button>
+					{#if selectedGroup}
+						<button
+							type="button"
+							class="btn btn-secondary"
+							disabled={!memberIds.length || groupBusy}
+							onclick={() => void applyMembership(false)}
+						>
+							{t('contacts.remove_from_group', 'Remove selected from group')}
+						</button>
+					{/if}
+				{/if}
+			{/if}
+		</div>
+		{#if groupError}
+			<p class="form-error" role="alert">{groupError}</p>
+		{/if}
+	{/if}
+
 	{#if error}
 		<EmptyState icon="exclamation-circle" title={error} error />
 	{:else if loadingBooks}
@@ -629,7 +784,21 @@
 					<ul class="contact-list" data-testid="contacts-list">
 						{#each contacts as contact (contact.id)}
 							{@const parts = nameParts(contact)}
-							<li>
+							<li class="contacts__list-row">
+								{#if canEdit && groups.length}
+									<input
+										type="checkbox"
+										bind:group={memberIds}
+										value={contact.id}
+										disabled={groupBusy ||
+											(memberIds.length >= PAGE_SIZE && !memberIds.includes(contact.id))}
+										aria-label={t(
+											'contacts.select_for_group',
+											{ name: displayName(contact) },
+											'Select {{name}} for group actions'
+										)}
+									/>
+								{/if}
 								<button
 									class="contact-row"
 									class:contact-row--active={contact.id === selectedId}
@@ -1233,6 +1402,17 @@
 		gap: 2px;
 	}
 
+	.contacts__list-row,
+	.contacts__group-actions {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.contacts__group-actions {
+		flex-wrap: wrap;
+	}
+
 	.contact-row {
 		width: 100%;
 		display: flex;
@@ -1587,6 +1767,7 @@
 		.contacts--detail .contacts__list-pane,
 		.contacts--detail :global(.page-sticky-header),
 		.contacts--detail .contacts__tabs,
+		.contacts--detail .contacts__group-actions,
 		.contacts--detail .contacts__toolbar {
 			display: none;
 		}

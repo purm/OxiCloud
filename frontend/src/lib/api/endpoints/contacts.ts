@@ -4,12 +4,14 @@ import { getCsrfHeaders } from '$lib/api/csrf';
 import type {
 	AddressBookResponse,
 	ContactDto,
+	ContactGroupDto,
 	CreateContactRequest,
 	UpdateContactRequest
 } from '$lib/api/generated/openapi/types.gen';
 
 export type AddressBook = AddressBookResponse;
 export type Contact = ContactDto;
+export type ContactGroup = ContactGroupDto;
 export type ContactCreate = CreateContactRequest;
 export type ContactUpdate = UpdateContactRequest;
 
@@ -23,11 +25,45 @@ export interface ListContactsOptions {
 	offset?: number;
 	/** Case-insensitive substring search over name, nickname, org, e-mail and phone. */
 	search?: string;
+	groupId?: string;
 	signal?: AbortSignal;
 }
 
 function contactsUrl(bookId: string): string {
 	return `/api/address-books/${enc(bookId)}/contacts`;
+}
+
+function groupsUrl(bookId: string): string {
+	return `/api/address-books/${enc(bookId)}/groups`;
+}
+
+export function listContactGroups(bookId: string, signal?: AbortSignal): Promise<ContactGroup[]> {
+	return apiJson<ContactGroup[]>(groupsUrl(bookId), { credentials: 'same-origin', signal });
+}
+
+export function createContactGroup(bookId: string, name: string): Promise<ContactGroup> {
+	return apiJson<ContactGroup>(groupsUrl(bookId), {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { ...JSON_HEADERS, ...getCsrfHeaders() },
+		body: JSON.stringify({ name })
+	});
+}
+
+export async function changeGroupMembership(
+	bookId: string,
+	groupId: string,
+	contactId: string,
+	add: boolean
+): Promise<void> {
+	const url = `${groupsUrl(bookId)}/${enc(groupId)}/contacts`;
+	const res = await apiFetch(add ? url : `${url}/${enc(contactId)}`, {
+		method: add ? 'POST' : 'DELETE',
+		credentials: 'same-origin',
+		headers: { ...JSON_HEADERS, ...getCsrfHeaders() },
+		body: add ? JSON.stringify({ contact_id: contactId }) : undefined
+	});
+	if (!res.ok) throw await apiErrorFromResponse(res);
 }
 
 /** Address books the caller can read, plus the virtual read-only system book. */
@@ -43,7 +79,7 @@ export function listAddressBooks(signal?: AbortSignal): Promise<AddressBook[]> {
  */
 export function listContacts(
 	bookId: string,
-	{ limit, offset, search, signal }: ListContactsOptions = {}
+	{ limit, offset, search, signal, groupId }: ListContactsOptions = {}
 ): Promise<Contact[]> {
 	const params = new URLSearchParams();
 	if (limit != null) params.set('limit', String(limit));
@@ -51,7 +87,8 @@ export function listContacts(
 	const term = search?.trim();
 	if (term) params.set('search', term);
 	const qs = params.toString();
-	return apiJson<Contact[]>(`${contactsUrl(bookId)}${qs ? `?${qs}` : ''}`, {
+	const url = groupId ? `${groupsUrl(bookId)}/${enc(groupId)}/contacts` : contactsUrl(bookId);
+	return apiJson<Contact[]>(`${url}${qs ? `?${qs}` : ''}`, {
 		credentials: 'same-origin',
 		signal
 	});
