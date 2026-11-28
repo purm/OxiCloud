@@ -47,6 +47,8 @@
 		organization: string;
 		title: string;
 		notes: string;
+		birthday: string;
+		anniversary: string;
 		email: FormEmail[];
 		phone: FormPhone[];
 		address: FormAddress[];
@@ -243,6 +245,8 @@
 			organization: '',
 			title: '',
 			notes: '',
+			birthday: '',
+			anniversary: '',
 			email: [{ email: '', type: 'work' }],
 			phone: [{ number: '', type: 'mobile' }],
 			address: [{ street: '', city: '', state: '', postal_code: '', country: '', type: 'home' }]
@@ -258,6 +262,8 @@
 		f.organization = contact.organization ?? '';
 		f.title = contact.title ?? '';
 		f.notes = contact.notes ?? '';
+		f.birthday = contact.birthday ?? '';
+		f.anniversary = contact.anniversary ?? '';
 		if (contact.email.length) {
 			f.email = contact.email.map((e) => ({ email: e.email, type: e.type }));
 		}
@@ -373,6 +379,8 @@
 			organization: f.organization.trim(),
 			title: f.title.trim(),
 			notes: f.notes.trim(),
+			birthday: f.birthday || null,
+			anniversary: f.anniversary || null,
 			email: emails,
 			phone: phones,
 			address: addresses
@@ -389,6 +397,8 @@
 			organization: update.organization || undefined,
 			title: update.title || undefined,
 			notes: update.notes || undefined,
+			birthday: update.birthday || undefined,
+			anniversary: update.anniversary || undefined,
 			email: update.email ?? [],
 			phone: update.phone ?? [],
 			address: update.address ?? []
@@ -755,6 +765,14 @@
 							<label>
 								<span>{t('contacts.title', 'Job Title')}</span>
 								<input bind:value={form.title} data-testid="contacts-field-title" />
+							</label>
+							<label>
+								<span>{t('contacts.birthday', 'Birthday')}</span>
+								<input type="date" bind:value={form.birthday} />
+							</label>
+							<label>
+								<span>{t('contacts.anniversary', 'Anniversary')}</span>
+								<input type="date" bind:value={form.anniversary} />
 							</label>
 						</div>
 

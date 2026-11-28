@@ -6253,7 +6253,13 @@ export type UpdateCalendarRequest = {
  */
 export type UpdateContactRequest = {
     address?: Array<AddressDto> | null;
+    /**
+     * Omit to keep the current date; send null to clear it.
+     */
     anniversary?: string | null;
+    /**
+     * Omit to keep the current date; send null to clear it.
+     */
     birthday?: string | null;
     email?: Array<EmailDto> | null;
     first_name?: string | null;

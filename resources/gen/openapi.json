@@ -23925,14 +23925,16 @@
               "string",
               "null"
             ],
-            "format": "date"
+            "format": "date",
+            "description": "Omit to keep the current date; send null to clear it."
           },
           "birthday": {
             "type": [
               "string",
               "null"
             ],
-            "format": "date"
+            "format": "date",
+            "description": "Omit to keep the current date; send null to clear it."
           },
           "email": {
             "type": [

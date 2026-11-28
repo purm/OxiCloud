@@ -202,6 +202,8 @@ If-Match: {{etag}}
   "nickname": "JD",
   "organization": "ACME Corp",
   "notes": "Updated via Hurl test",
+  "birthday": "1980-02-29",
+  "anniversary": "2002-06-10",
   "email": [
     {
       "email": "john.doe@example.com",
@@ -229,7 +231,22 @@ jsonpath "$.last_name" == "Doe"
 jsonpath "$.nickname" == "JD"
 jsonpath "$.organization" == "ACME Corp"
 jsonpath "$.notes" == "Updated via Hurl test"
+jsonpath "$.birthday" == "1980-02-29"
+jsonpath "$.anniversary" == "2002-06-10"
 
+# A missing field keeps its date; sending null explicitly clears it.
+PUT {{base_url}}/api/address-books/{{book_id}}/contacts/{{contact_id}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+If-Match: {{etag_updated}}
+{ "birthday": null }
+
+HTTP 200
+[Captures]
+etag_cleared: header "ETag"
+[Asserts]
+jsonpath "$.birthday" == null
+jsonpath "$.anniversary" == "2002-06-10"
 
 # ─────────────────────────────────────────────────────────────
 # Step 9 – Stale ETag rejection: update with the pre-step-8 ETag
@@ -254,7 +271,7 @@ HTTP 412
 # ─────────────────────────────────────────────────────────────
 DELETE {{base_url}}/api/address-books/{{book_id}}/contacts/{{contact_id}}
 Authorization: Bearer {{token}}
-If-Match: {{etag_updated}}
+If-Match: {{etag_cleared}}
 
 HTTP 204
 

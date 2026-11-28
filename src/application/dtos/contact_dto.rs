@@ -170,8 +170,8 @@ pub struct UpdateContactDto {
     pub title: Option<String>,
     pub notes: Option<String>,
     pub photo_url: Option<String>,
-    pub birthday: Option<NaiveDate>,
-    pub anniversary: Option<NaiveDate>,
+    pub birthday: Option<Option<NaiveDate>>,
+    pub anniversary: Option<Option<NaiveDate>>,
     pub user_id: String, // User updating the contact
 }
 

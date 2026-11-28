@@ -1054,6 +1054,9 @@ pub fn contact_to_vcard(contact: &ContactDto) -> String {
             }
         }
     }
+    if let Some(anniversary) = contact.anniversary {
+        let _ = write!(vcard, "X-ANNIVERSARY:{}\r\n", anniversary.format("%Y%m%d"));
+    }
     if let Some(photo) = &contact.photo_url {
         let _ = write!(vcard, "PHOTO;VALUE=URI:{}\r\n", photo);
     }

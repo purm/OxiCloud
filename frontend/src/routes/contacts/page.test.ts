@@ -209,6 +209,28 @@ it('edits a contact and swaps the updated row into the list', async () => {
 	);
 });
 
+it('saves date-only values and sends null when removing a birthday', async () => {
+	const original = contact({ birthday: '1980-02-29', anniversary: '2002-06-10' });
+	m(listContacts).mockResolvedValue([original]);
+	m(updateContact).mockResolvedValue(contact({ anniversary: '2003-07-11' }));
+	render(ContactsPage);
+
+	// Birthdays and anniversaries were read-only and null must clear without a timezone shift.
+	const birth = (await screen.findByLabelText('Birthday')) as HTMLInputElement;
+	const anniversary = screen.getByLabelText('Anniversary') as HTMLInputElement;
+	expect(birth.value).toBe('1980-02-29');
+	expect(anniversary.value).toBe('2002-06-10');
+	await fireEvent.input(birth, { target: { value: '' } });
+	await fireEvent.input(anniversary, { target: { value: '2003-07-11' } });
+	await fireEvent.submit(screen.getByTestId('contacts-form'));
+
+	expect(updateContact).toHaveBeenCalledWith(
+		book.id,
+		original.id,
+		expect.objectContaining({ birthday: null, anniversary: '2003-07-11' })
+	);
+});
+
 it('opens the form for a contact as soon as its row is clicked', async () => {
 	m(listContacts).mockResolvedValue([
 		contact(),

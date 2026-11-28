@@ -259,6 +259,15 @@ impl ContactService {
                 contact.set_notes(Some(stripped.to_string()));
             } else if let Some(stripped) = line.strip_prefix("UID:") {
                 contact.set_uid(stripped.to_string());
+            } else if let Some((property, value)) = line.split_once(':') {
+                let name = property.split(';').next().unwrap_or_default();
+                if name.eq_ignore_ascii_case("BDAY") {
+                    contact.set_birthday(parse_vcard_date(value));
+                } else if name.eq_ignore_ascii_case("ANNIVERSARY")
+                    || name.eq_ignore_ascii_case("X-ANNIVERSARY")
+                {
+                    contact.set_anniversary(parse_vcard_date(value));
+                }
             }
         }
 
@@ -348,6 +357,9 @@ impl ContactService {
         // Birthday
         if let Some(birthday) = contact.birthday() {
             let _ = write!(vcard, "BDAY:{}\r\n", birthday.format("%Y%m%d"));
+        }
+        if let Some(anniversary) = contact.anniversary() {
+            let _ = write!(vcard, "X-ANNIVERSARY:{}\r\n", anniversary.format("%Y%m%d"));
         }
 
         // Revision (last update) — stack renderer, see benches/ROUND19.md §V2.
@@ -733,8 +745,8 @@ impl ContactUseCase for ContactService {
             merge_text(update.title, parts.title),
             merge_text(update.notes, parts.notes),
             merge_text(update.photo_url, parts.photo_url),
-            update.birthday.or(parts.birthday),
-            update.anniversary.or(parts.anniversary),
+            update.birthday.unwrap_or(parts.birthday),
+            update.anniversary.unwrap_or(parts.anniversary),
             parts.vcard,                // Will be regenerated
             Uuid::new_v4().to_string(), // Generate new ETag
             parts.created_at,
@@ -1213,6 +1225,13 @@ impl ContactUseCase for ContactService {
 
         Ok(vcards)
     }
+}
+
+fn parse_vcard_date(value: &str) -> Option<chrono::NaiveDate> {
+    let value = value.trim();
+    chrono::NaiveDate::parse_from_str(value, "%Y%m%d")
+        .or_else(|_| chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d"))
+        .ok()
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

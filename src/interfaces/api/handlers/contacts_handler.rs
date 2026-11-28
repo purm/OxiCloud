@@ -99,8 +99,41 @@ pub struct UpdateContactRequest {
     pub title: Option<String>,
     pub notes: Option<String>,
     pub photo_url: Option<String>,
-    pub birthday: Option<NaiveDate>,
-    pub anniversary: Option<NaiveDate>,
+    /// Omit to keep the current date; send null to clear it.
+    #[serde(default, deserialize_with = "contact_date_update")]
+    #[schema(value_type = Option<NaiveDate>)]
+    pub birthday: Option<Option<NaiveDate>>,
+    /// Omit to keep the current date; send null to clear it.
+    #[serde(default, deserialize_with = "contact_date_update")]
+    #[schema(value_type = Option<NaiveDate>)]
+    pub anniversary: Option<Option<NaiveDate>>,
+}
+
+fn contact_date_update<'de, D>(deserializer: D) -> Result<Option<Option<NaiveDate>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<NaiveDate>::deserialize(deserializer).map(Some)
+}
+
+#[cfg(test)]
+mod contact_date_tests {
+    use super::*;
+
+    #[test]
+    fn contact_date_patch_distinguishes_omission_from_clear_and_update() {
+        // Treating null as omission made a synced birthday impossible to remove in the browser.
+        let patch: UpdateContactRequest =
+            serde_json::from_str(r#"{"birthday":null,"anniversary":"2004-06-25"}"#).unwrap();
+        assert_eq!(patch.birthday, Some(None));
+        assert_eq!(
+            patch.anniversary,
+            Some(NaiveDate::from_ymd_opt(2004, 6, 25))
+        );
+        let omitted: UpdateContactRequest = serde_json::from_str("{}").unwrap();
+        assert_eq!(omitted.birthday, None);
+        assert_eq!(omitted.anniversary, None);
+    }
 }
 
 /// Request body for creating or renaming a group.
