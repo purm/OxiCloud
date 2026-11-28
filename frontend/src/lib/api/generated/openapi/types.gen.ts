@@ -99,9 +99,20 @@ export type AddTracksDto = {
 };
 
 /**
+ * Effective contact actions derived from the caller's active grants.
+ */
+export type AddressBookAccess = {
+    can_create: boolean;
+    can_delete: boolean;
+    can_edit: boolean;
+    can_share: boolean;
+};
+
+/**
  * Address book entry with `is_readonly` and `is_system` flags.
  */
 export type AddressBookResponse = {
+    access?: null | AddressBookAccess;
     color?: string | null;
     created_at: string;
     description?: string | null;

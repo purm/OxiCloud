@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::application::adapters::param_encoding::render_param_value;
 use crate::application::dtos::address_book_dto::{
-    AddressBookDto, CreateAddressBookDto, UpdateAddressBookDto,
+    AddressBookAccess, AddressBookDto, CreateAddressBookDto, UpdateAddressBookDto,
 };
 use crate::application::dtos::contact_dto::{
     ContactDto, ContactGroupDto, CreateContactDto, CreateContactGroupDto, CreateContactVCardDto,
@@ -490,42 +490,45 @@ impl AddressBookUseCase for ContactService {
         &self,
         user_id: Uuid,
     ) -> Result<Vec<AddressBookDto>, DomainError> {
-        // Post-Round-3: every address book the caller has any grant on
-        // (owned + shared) comes from a single role_grants lookup.
-        // Public address books stay a separate query — they don't
-        // require a per-user grant, so a listing that ONLY filters on
-        // grants would miss them.
-        //
-        // Duplicate suppression: a book that's public AND directly
-        // granted to the caller shows up once. The HashMap keyed on
-        // `book.id` handles this cheaply.
+        Ok(self
+            .list_user_address_books_with_perms(user_id)
+            .await?
+            .into_iter()
+            .map(|(book, _)| book)
+            .collect())
+    }
+}
+
+impl ContactService {
+    pub async fn list_user_address_books_with_perms(
+        &self,
+        caller_id: Uuid,
+    ) -> Result<Vec<(AddressBookDto, AddressBookAccess)>, DomainError> {
         let grants = self
             .authz
-            .list_incoming_grants(Subject::User(user_id))
+            .list_incoming_grants(Subject::User(caller_id))
             .await?;
-        let book_ids: std::collections::HashSet<Uuid> = grants
-            .into_iter()
-            .filter_map(|g| match g.resource {
-                Resource::AddressBook(id) => Some(id),
-                _ => None,
-            })
-            .collect();
-
-        let mut address_book_map = std::collections::HashMap::new();
-
-        // Hydrate in ONE `= ANY` round-trip (was one point SELECT per
-        // accessible book — K serial round-trips on every CardDAV
-        // discovery poll). Missing rows (deleted / trashed race) drop
-        // out of the result set — matches the calendar-listing
-        // carve-out.
-        let ids: Vec<Uuid> = book_ids.into_iter().collect();
-        for book in self.contact_storage.get_address_books_by_ids(&ids).await? {
-            address_book_map.insert(*book.id(), book);
+        let mut access = std::collections::HashMap::<Uuid, AddressBookAccess>::new();
+        for grant in grants {
+            if !grant.is_expired()
+                && let Resource::AddressBook(id) = grant.resource
+            {
+                access.entry(id).or_default().add_role(grant.role);
+            }
         }
 
-        Ok(address_book_map
-            .into_values()
-            .map(AddressBookDto::from)
+        // Resolve grants and hydrate the books in two batched queries instead
+        // of checking permissions separately for every row in the listing.
+        let ids: Vec<Uuid> = access.keys().copied().collect();
+        Ok(self
+            .contact_storage
+            .get_address_books_by_ids(&ids)
+            .await?
+            .into_iter()
+            .filter_map(|book| {
+                let access = *access.get(book.id())?;
+                Some((AddressBookDto::from(book), access))
+            })
             .collect())
     }
 }

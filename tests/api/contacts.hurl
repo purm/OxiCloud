@@ -652,6 +652,20 @@ HTTP 200
 
 
 # 21e — Alice seeds a canary contact in the shared book.
+#
+# Ownership is not the UI's edit gate: an Editor can create and update,
+# but only an Owner can delete contacts or manage book sharing.
+GET {{base_url}}/api/address-books
+Authorization: Bearer {{bob_token}}
+
+HTTP 200
+[Asserts]
+jsonpath "$[?(@.id == '{{share_book_id}}')].is_readonly" == false
+jsonpath "$[?(@.id == '{{share_book_id}}')].access.can_create" == true
+jsonpath "$[?(@.id == '{{share_book_id}}')].access.can_edit" == true
+jsonpath "$[?(@.id == '{{share_book_id}}')].access.can_delete" == false
+jsonpath "$[?(@.id == '{{share_book_id}}')].access.can_share" == false
+
 POST {{base_url}}/api/address-books/{{share_book_id}}/contacts
 Authorization: Bearer {{token}}
 Content-Type: application/json
@@ -718,6 +732,14 @@ HTTP 200
 # 21i — Bob (Contributor) creates a contact → 201. Pre-fix, the
 # service required Update which Contributor's bundle doesn't hold,
 # so this 403'd and the CardDAV surface was equally blocked.
+GET {{base_url}}/api/address-books
+Authorization: Bearer {{bob_token}}
+
+HTTP 200
+[Asserts]
+jsonpath "$[?(@.id == '{{share_book_id}}')].access.can_create" == true
+jsonpath "$[?(@.id == '{{share_book_id}}')].access.can_edit" == false
+
 POST {{base_url}}/api/address-books/{{share_book_id}}/contacts
 Authorization: Bearer {{bob_token}}
 Content-Type: application/json

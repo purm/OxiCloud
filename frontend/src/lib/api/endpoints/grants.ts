@@ -17,8 +17,8 @@ import type { ResourceBody, ResourcePage } from './resources';
  */
 export type GrantResourceType = ItemType | 'drive';
 
-/** What the share dialog can target: a grant resource or a calendar. */
-export type GrantTargetType = GrantResourceType | 'calendar';
+/** Share dialog targets include calendars and address books (people only). */
+export type GrantTargetType = GrantResourceType | 'calendar' | 'address_book';
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 

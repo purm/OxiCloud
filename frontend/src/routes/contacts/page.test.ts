@@ -9,6 +9,27 @@ vi.mock('$lib/api/endpoints/contacts', () => ({
 	listContacts: vi.fn(),
 	updateContact: vi.fn()
 }));
+vi.mock('$lib/api/endpoints/grants', () => ({
+	createGrant: vi.fn(),
+	fetchGrantsForResource: vi.fn(async () => []),
+	notifyGrantRecipient: vi.fn(),
+	revokeGrant: vi.fn(),
+	updateGrantRole: vi.fn()
+}));
+vi.mock('$lib/api/endpoints/shares', () => ({
+	copyShareLink: vi.fn(),
+	createShare: vi.fn(),
+	deleteShare: vi.fn(),
+	listSharesForItem: vi.fn(async () => []),
+	updateShare: vi.fn()
+}));
+vi.mock('$lib/api/endpoints/recipients', () => ({
+	ensureResolvers: vi.fn(),
+	isDirectoryAvailable: () => true,
+	resolveRecipient: (_type: string, id: string) => ({ id, label: id }),
+	searchRecipients: vi.fn(async () => [])
+}));
+vi.mock('$lib/stores/drives.svelte', () => ({ drives: { drives: [], load: vi.fn() } }));
 
 import {
 	createContact,
@@ -20,6 +41,8 @@ import {
 	type Contact
 } from '$lib/api/endpoints/contacts';
 import ContactsPage from './+page.svelte';
+import { fetchGrantsForResource } from '$lib/api/endpoints/grants';
+import { listSharesForItem } from '$lib/api/endpoints/shares';
 
 const m = (fn: unknown) => fn as ReturnType<typeof vi.fn>;
 
@@ -85,6 +108,38 @@ it('loads the first address book and opens its first contact for editing', async
 	expect(value('contacts-field-first-name')).toBe('Ada');
 	expect(value('contacts-field-last-name')).toBe('Lovelace');
 	expect(value('contacts-email-0')).toBe('ada@example.com');
+});
+
+it('opens book sharing for the owner without offering public links', async () => {
+	m(listAddressBooks).mockResolvedValue([
+		{
+			...book,
+			access: { can_create: true, can_edit: true, can_delete: true, can_share: true }
+		}
+	]);
+	render(ContactsPage);
+	await fireEvent.click(await screen.findByTestId('contacts-share-book'));
+	await screen.findByTestId('share-dialog');
+	await waitFor(() => expect(fetchGrantsForResource).toHaveBeenCalledWith('address_book', book.id));
+	expect(screen.queryByTestId('share-dialog-link-tab')).toBeNull();
+	expect(listSharesForItem).not.toHaveBeenCalled();
+});
+
+it('lets a shared-book editor edit contacts without treating them as the owner', async () => {
+	m(listAddressBooks).mockResolvedValue([
+		{
+			...book,
+			owner_id: 'someone-else',
+			access: { can_create: true, can_edit: true, can_delete: false, can_share: false }
+		}
+	]);
+	render(ContactsPage);
+
+	// The owner-only shortcut used to deny editing on every shared book.
+	await screen.findByTestId('contacts-form');
+	expect((screen.getByTestId('contacts-new') as HTMLButtonElement).disabled).toBe(false);
+	expect(screen.queryByTestId('contacts-delete')).toBeNull();
+	expect(screen.queryByTestId('contacts-share-book')).toBeNull();
 });
 
 it('separates the system directory from the real address books', async () => {

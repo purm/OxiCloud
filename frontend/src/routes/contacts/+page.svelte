@@ -2,6 +2,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import ConfirmButton from '$lib/components/ConfirmButton.svelte';
+	import { lazyComponent } from '$lib/composables/lazyComponent.svelte';
 	import Icon from '$lib/icons/Icon.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { t } from '$lib/i18n/index.svelte';
@@ -76,14 +77,27 @@
 	let countryDropUp = $state(false);
 	let booksOpen = $state(false);
 	let mobileDetail = $state(false);
+	let shareOpen = $state(false);
+	let shareTarget = $state<{ id: string; name: string; kind: 'address_book' } | null>(null);
+	const shareDialog = lazyComponent(() => import('$lib/components/ShareDialog.svelte'));
 
 	const realBooks = $derived(books.filter((b) => !b.is_system));
 	const directoryBook = $derived(books.find((b) => b.is_system) ?? null);
 	const selectedBook = $derived(books.find((b) => b.id === bookId) ?? null);
 	const selected = $derived(contacts.find((c) => c.id === selectedId) ?? null);
-	const canEdit = $derived(
-		mode === 'contacts' && !!selectedBook && !selectedBook.is_readonly && !selectedBook.is_system
+	const activeBook = $derived(
+		mode === 'contacts' && !selectedBook?.is_system ? selectedBook : null
 	);
+	const canCreate = $derived(
+		activeBook?.access?.can_create ?? (!!activeBook && !activeBook.is_readonly)
+	);
+	const canEdit = $derived(
+		activeBook?.access?.can_edit ?? (!!activeBook && !activeBook.is_readonly)
+	);
+	const canDelete = $derived(
+		activeBook?.access?.can_delete ?? (!!activeBook && !activeBook.is_readonly)
+	);
+	const canShare = $derived(activeBook?.access?.can_share ?? false);
 	const searching = $derived(query.trim().length > 0);
 
 	let searchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -278,7 +292,7 @@
 	}
 
 	function startCreate() {
-		if (!canEdit) return;
+		if (!canCreate) return;
 		form = emptyForm();
 		saveError = null;
 		editing = false;
@@ -429,7 +443,7 @@
 	}
 
 	async function removeContact() {
-		if (!selectedId || !canEdit) return;
+		if (!selectedId || !canDelete) return;
 		const id = selectedId;
 		deleteError = null;
 		try {
@@ -446,6 +460,13 @@
 		} catch (e) {
 			deleteError = errorMessage(e);
 		}
+	}
+
+	async function shareAddressBook() {
+		if (!activeBook || !canShare) return;
+		shareTarget = { id: activeBook.id, name: activeBook.name, kind: 'address_book' };
+		await shareDialog.load();
+		shareOpen = true;
 	}
 
 	onMount(() => {
@@ -478,7 +499,7 @@
 			<button
 				class="btn btn-primary"
 				onclick={startCreate}
-				disabled={!canEdit}
+				disabled={!canCreate}
 				data-testid="contacts-new"
 				aria-label={t('contacts.new', 'New contact')}
 				title={t('contacts.new', 'New contact')}
@@ -574,6 +595,18 @@
 					{t('contacts.directory_tab', 'Directory')}
 				</span>
 			</div>
+		{/if}
+
+		{#if canShare}
+			<button
+				type="button"
+				class="btn btn-secondary"
+				onclick={() => void shareAddressBook()}
+				data-testid="contacts-share-book"
+			>
+				<Icon name="share-alt" />
+				{t('contacts.share_address_book', 'Share address book')}
+			</button>
 		{/if}
 
 		<label class="contacts__search">
@@ -688,7 +721,7 @@
 										: t('contacts.edit_title', 'Edit contact')}
 							</h2>
 							<div class="contact-form__actions">
-								{#if editing}
+								{#if editing && canDelete}
 									<ConfirmButton
 										class="btn btn-danger contact-form__delete"
 										icon="trash"
@@ -1069,6 +1102,11 @@
 		</div>
 	{/if}
 </div>
+
+{#if shareDialog.component}
+	{@const ShareDialog = shareDialog.component}
+	<ShareDialog bind:open={shareOpen} item={shareTarget} allowLinks={false} />
+{/if}
 
 <style>
 	.contacts {

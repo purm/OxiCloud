@@ -1,6 +1,33 @@
 use crate::domain::entities::contact::AddressBook;
+use crate::domain::services::authorization::{Permission, Role};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+/// Effective contact actions derived from the caller's active grants.
+#[derive(Clone, Copy, Debug, Default, Serialize, ToSchema)]
+pub struct AddressBookAccess {
+    pub can_create: bool,
+    pub can_edit: bool,
+    pub can_delete: bool,
+    pub can_share: bool,
+}
+
+impl AddressBookAccess {
+    pub fn add_role(&mut self, role: Role) {
+        let permissions = role.expand();
+        self.can_create |= permissions.contains(&Permission::Create);
+        self.can_edit |= permissions.contains(&Permission::Update);
+        self.can_delete |= permissions.contains(&Permission::Delete);
+        self.can_share |= permissions.contains(&Permission::Share);
+    }
+
+    pub fn for_role(role: Role) -> Self {
+        let mut access = Self::default();
+        access.add_role(role);
+        access
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AddressBookDto {

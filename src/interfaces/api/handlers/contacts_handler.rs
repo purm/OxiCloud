@@ -12,7 +12,9 @@ use tracing::error;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::application::dtos::address_book_dto::{CreateAddressBookDto, UpdateAddressBookDto};
+use crate::application::dtos::address_book_dto::{
+    AddressBookAccess, CreateAddressBookDto, UpdateAddressBookDto,
+};
 use crate::application::dtos::contact_dto::{
     AddressDto, ContactDto, ContactGroupDto, CreateContactDto, CreateContactGroupDto, EmailDto,
     GroupMembershipDto, PhoneDto, UpdateContactDto, UpdateContactGroupDto,
@@ -21,6 +23,7 @@ use crate::application::dtos::user_dto::PublicUserDto;
 use crate::application::ports::carddav_ports::{AddressBookUseCase, ContactUseCase};
 use crate::application::services::auth_application_service::AuthApplicationService;
 use crate::application::services::contact_service::ContactService;
+use crate::domain::services::authorization::Role;
 use crate::interfaces::middleware::auth::AuthUser;
 
 const SYSTEM_BOOK_ID: &str = "system";
@@ -44,6 +47,7 @@ pub struct AddressBookResponse {
     pub color: Option<String>,
     pub is_readonly: bool,
     pub is_system: bool,
+    pub access: Option<AddressBookAccess>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -263,15 +267,14 @@ pub async fn list_address_books(
 ) -> impl IntoResponse {
     match state
         .contact_service
-        .list_user_address_books(auth_user.id)
+        .list_user_address_books_with_perms(auth_user.id)
         .await
     {
         Ok(books) => {
-            let user_id_str = auth_user.id.to_string();
             let mut response: Vec<AddressBookResponse> = books
                 .into_iter()
-                .map(|b| {
-                    let is_readonly = b.owner_id != user_id_str;
+                .map(|(b, access)| {
+                    let is_readonly = !(access.can_create || access.can_edit || access.can_delete);
                     AddressBookResponse {
                         id: b.id,
                         name: b.name,
@@ -280,6 +283,7 @@ pub async fn list_address_books(
                         color: b.color,
                         is_readonly,
                         is_system: false,
+                        access: Some(access),
                         created_at: b.created_at,
                         updated_at: b.updated_at,
                     }
@@ -320,6 +324,7 @@ pub async fn list_address_books(
                     color: None,
                     is_readonly: true,
                     is_system: true,
+                    access: Some(AddressBookAccess::default()),
                     created_at: now,
                     updated_at: now,
                 });
@@ -369,6 +374,7 @@ pub async fn create_address_book(
                 color: book.color,
                 is_readonly: false,
                 is_system: false,
+                access: Some(AddressBookAccess::for_role(Role::Owner)),
                 created_at: book.created_at,
                 updated_at: book.updated_at,
             };
@@ -421,8 +427,9 @@ pub async fn update_address_book(
                 owner_id: book.owner_id.clone(),
                 description: book.description,
                 color: book.color,
-                is_readonly: book.owner_id != auth_user.id.to_string(),
+                is_readonly: false,
                 is_system: false,
+                access: None,
                 created_at: book.created_at,
                 updated_at: book.updated_at,
             };

@@ -15707,6 +15707,30 @@
           }
         }
       },
+      "AddressBookAccess": {
+        "type": "object",
+        "description": "Effective contact actions derived from the caller's active grants.",
+        "required": [
+          "can_create",
+          "can_edit",
+          "can_delete",
+          "can_share"
+        ],
+        "properties": {
+          "can_create": {
+            "type": "boolean"
+          },
+          "can_delete": {
+            "type": "boolean"
+          },
+          "can_edit": {
+            "type": "boolean"
+          },
+          "can_share": {
+            "type": "boolean"
+          }
+        }
+      },
       "AddressBookResponse": {
         "type": "object",
         "description": "Address book entry with `is_readonly` and `is_system` flags.",
@@ -15720,6 +15744,16 @@
           "updated_at"
         ],
         "properties": {
+          "access": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/AddressBookAccess"
+              }
+            ]
+          },
           "color": {
             "type": [
               "string",
